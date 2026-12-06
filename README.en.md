@@ -6,6 +6,9 @@
 
 CAT_BSP_C is the C11 edition of CAT_BSP for the **Damiao DM-MC02 (STM32H723VGT6, Cortex-M7 at 480 MHz)**. The default firmware builds with GNU Arm GCC using only C and assembly. Board support, device drivers, system services, applications, tasks and 23 core algorithms expose C interfaces. Four optional C++17 template headers provide matrices, Kalman and extended Kalman filters, and MPC. The board uses STM32 HAL and FreeRTOS through CMSIS-RTOS V2.
 
+> [!NOTE]
+> **Maintenance Notice**: This repository is a parallel pure-C edition and is **not frequently maintained**; updates are synced occasionally on demand. For active development and ongoing updates, please follow the primary C++ repository [MermaidFAR/H7_BSP](https://github.com/MermaidFAR/H7_BSP).
+
 > [!WARNING]
 > Open [H7_BSP.ioc](H7_BSP.ioc) with **STM32CubeMX 6.15.0** and **STM32Cube FW_H7 V1.12.1**. If CubeMX displays a version prompt, select **Continue** to keep the existing firmware package. A migration can overwrite FreeRTOS V10.3.1 in `Middlewares/` and break compatibility with the SystemView trace macros and the patches in `User_Config/FreeRTOS_Patch/`.
 

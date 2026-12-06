@@ -6,6 +6,9 @@
 
 CAT_BSP_C 是 CAT_BSP 的纯 C11 版本，参考硬件为 **达妙 DM-MC02（STM32H723VGT6，Cortex-M7 @ 480 MHz）**。默认固件由 GNU Arm GCC 用 C 和汇编构建，涵盖 BSP、器件驱动、系统服务、应用、任务和 23 个核心算法。矩阵、Kalman、EKF 与 MPC 作为可选的 C++17 模板头单独提供。底层使用 STM32 HAL 和 FreeRTOS（CMSIS-RTOS V2）。
 
+> [!NOTE]
+> **维护说明**：本仓库为面向纯 C 受众提供的并行版本，**不会经常维护**，仅按需同步关键改动或修补问题。日常主力开发与持续更新请优先关注主仓 [MermaidFAR/H7_BSP](https://github.com/MermaidFAR/H7_BSP)（C++ 版）。
+
 > [!WARNING]
 > **CubeMX 维护须知**：请使用 **STM32CubeMX 6.15.0 + STM32Cube FW_H7 V1.12.1** 打开 [H7_BSP.ioc](H7_BSP.ioc)，遇到版本提示时务必选择 **Continue**，**严禁选择 Migrate**。升级固件包可能覆盖 `Middlewares/` 中的 FreeRTOS（V10.3.1），导致 SystemView 跟踪宏与 `User_Config/FreeRTOS_Patch/` 补丁不兼容。
 
