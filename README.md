@@ -1,0 +1,253 @@
+# CAT_BSP_C (深度 C 版)
+
+简体中文 · [English](README.en.md)
+
+**面向 RoboMaster 与机器人控制的 STM32H7 实时嵌入式框架。**
+
+CAT_BSP_C 是 CAT_BSP 的纯 C11 版本，参考硬件为 **达妙 DM-MC02（STM32H723VGT6，Cortex-M7 @ 480 MHz）**。默认固件由 GNU Arm GCC 用 C 和汇编构建，涵盖 BSP、器件驱动、系统服务、应用、任务和 23 个核心算法。矩阵、Kalman、EKF 与 MPC 作为可选的 C++17 模板头单独提供。底层使用 STM32 HAL 和 FreeRTOS（CMSIS-RTOS V2）。
+
+> [!WARNING]
+> **CubeMX 维护须知**：请使用 **STM32CubeMX 6.15.0 + STM32Cube FW_H7 V1.12.1** 打开 [H7_BSP.ioc](H7_BSP.ioc)，遇到版本提示时务必选择 **Continue**，**严禁选择 Migrate**。升级固件包可能覆盖 `Middlewares/` 中的 FreeRTOS（V10.3.1），导致 SystemView 跟踪宏与 `User_Config/FreeRTOS_Patch/` 补丁不兼容。
+
+## 核心亮点
+
+- **STM32H7 内存域与 DMA 治理**：通过自有链接脚本与 MPU 配置划分 `RAM_DMA`（64 KiB 不可缓存区），DMA1/DMA2 收发缓冲统一放入 `.dma_buffer`，规避 D-Cache 一致性与 DTCM 不可达陷阱。
+- **低抖动 CAN 底座**：三总线独立异步命令队列（消除跨总线队头阻塞）、周期最新值覆盖槽、同一 `(FDCAN, ID)` 一对多回调分发（原生兼容多台达妙电机共享 `master_id`），以及事件驱动 + 1 ms 超时兜底的 `Can_Tx_Task`。
+- **NVIC 抢占优先级分层**：基准定时、IMU SPI/DMA/EXTI、FDCAN、辅助定时、UART DMA、OSPI/MDMA 与 USB 分层配置，并与 `H7_BSP.ioc` 同步。
+- **整车健康联动与实时观测**：20 Hz `SYS_Health` 汇总初始化错误、IMU、Flash、电源电压及通过 `Sys_Health_Register_Motor()` 注册的电机（内置 DJI / DM / QD4310 驱动在 `Init()` 时自动接入）。控制层通过 `Sys_Health_Is_Safe()` 判定是否进入安全分支，WS2812 与蜂鸣器显示健康状态，EmberProbe / GDB 可通过 Seqlock 读取一致的快照。
+- **静态存储**　控制与驱动热路径使用定长结构体和外部缓冲区。FreeRTOS 在启动阶段从 `heap_5` 分配任务与消息队列。
+
+## 快速开始
+
+### 1. 工具链与构建
+
+准备 **CMake ≥ 3.22**、**Ninja** 与 **GNU Arm Embedded 工具链**，将 `arm-none-eabi-gcc` 和配套 binutils 加入 `PATH`。在 CAT_BSP_C 仓库根目录执行以下命令。
+
+```bash
+# Debug 构建 (-Og -g3) -> build/Debug/H7_BSP.elf
+cmake --preset Debug
+cmake --build --preset Debug --parallel
+
+# Release 构建 (-Os -g0) -> build/Release/H7_BSP.elf
+cmake --preset Release
+cmake --build --preset Release --parallel
+```
+
+构建配置见 [CMakePresets.json](CMakePresets.json)，链接映射输出为同目录下的 `H7_BSP.map`。
+
+### 2. 烧录与调试
+
+- **烧录与探针**：OpenOCD 探针配置及脚本位于 [User\_Config/](User_Config)，支持 DAPLink / ST-Link。
+- **源码调试**：在 EmberProbe 中加载 Debug 构建的 ELF，展开 `SYS_Health` 查看整车健康状态，展开 `BSP_BMI088` 查看姿态与传感器状态。
+- **调度分析**：使用 SEGGER SystemView 打开 [H7_BSP.SVPrj](H7_BSP.SVPrj) 查看任务抢占、中断耗时与栈水位。
+- **曲线遥测**：`EricTool_USB` / `EricTool_UART` 支持 JustFloat 绘图与 `variable:value#` 调参指令，示例见 [Transport\_Task.c](User_File/Task/Transport_Task.c)。
+
+### 3. 最小接入示例
+
+[Control_Task.c](User_File/Task/Control_Task.c) 由 `TIM4` 以 1 kHz 节拍唤醒，RTOS 按 `H7_BSP.ioc` 配置以 `osPriorityHigh1` 创建 `ControlTask`。应用可组合健康判定、IMU 姿态和电机接口，并在安全分支接入设备适用的失能或零力矩指令。
+
+```c
+#include "user_task.h"
+#include "bsp_bmi088.h"
+#include "bsp_can.h"
+#include "sys_health.h"
+
+void Control_Task(void *argument)
+{
+    (void)argument;
+
+    // 在此处完成业务模块与电机 Init()
+
+    for (;;)
+    {
+        osThreadFlagsWait(0x0001, osFlagsWaitAny, osWaitForever);
+
+        if (!Sys_Health_Is_Safe())
+        {
+            BSP_CAN_SetMotionAllowed(false);
+            BSP_CAN_DiscardPendingSlots();
+            // 在此发送应用专用的失能或零力矩指令。
+            continue;
+        }
+        BSP_CAN_SetMotionAllowed(true);
+
+        const Struct_Vec3_f32 euler = BMI088_Get_Euler_Angle(&BSP_BMI088);
+        const float yaw_rad = euler.Data[0];
+        (void)yaw_rad;
+        // 计算控制量并更新电机目标 -> CAN_Tx_Perform() 自动唤醒 Can_Tx_Task 发送
+    }
+}
+```
+
+### 接入算法库
+
+`User_File/Middleware/Algorithm/` 内的 23 个模块使用 C11。在其他工程中复用时，将所选模块及其依赖的 `.c` 用 C11 编译，并把对应头文件目录加入包含路径。例如 PID 依赖 Basic 和一阶 IIR。局部实例先零初始化，配置先加载默认参数，再设置增益。
+
+```c
+#include "alg_pid.h"
+
+static Struct_PID speed_pid;
+
+void Speed_Controller_Init(void)
+{
+    PID_InitTypeDef config;
+    PID_Default_Config(&config);
+    config.K_P = 0.5f;
+    config.Out_Max = 1.0f;
+    PID_Init(&speed_pid, &config);
+}
+
+float Speed_Controller_Step(float target, float measured)
+{
+    PID_Set_Target(&speed_pid, target);
+    PID_Set_Now(&speed_pid, measured);
+    PID_TIM_Calculate_PeriodElapsedCallback(&speed_pid);
+    return PID_Get_Out(&speed_pid);
+}
+```
+
+使用可选 C++17 层时，在调用方工程启用 CXX，将使用模板的目标设为 `cxx_std_17`，把 `User_File/Middleware/Algorithm_Cpp/` 和 `User_File/Middleware/Algorithm/Basic/` 加入该目标的包含路径，并链接一份由 C 编译器编译的 `alg_basic.c`。C++ 调用文件按需包含 `alg_matrix.hpp`、`alg_filter_kalman.hpp`、`alg_filter_ekf.hpp` 或 `alg_mpc.hpp`。默认固件预设只接入 C11 层；两种语言共同使用的构建方式见[算法回归工程](Tests/Algorithm_Bench/CMakeLists.txt)。
+
+## 开发文档
+
+本版本的接口契约见[深度 C 架构规范](docs/architecture/deep_c_architecture.md)及各模块公共头文件。从 [CAT_BSP 文档中心](docs/index.md) 按任务查找构建步骤、总线与器件接口、算法示例和移植清单。[系统总览](docs/architecture/overview.md) 给出启动顺序与任务分工。下载 [离线架构浏览器](Assets/Architecture/CAT_BSP_Architecture.html) 后，可直接搜索源码模块并查看依赖关系。
+
+## 系统架构
+
+> 可下载 [Assets/Architecture/CAT\_BSP\_Architecture.html](Assets/Architecture/CAT_BSP_Architecture.html) 在本地浏览器中查看离线交互式架构与依赖图集。
+
+```mermaid
+graph TD
+    App[Application / Task] --> Device["Device: 电机与板载器件"]
+    App --> Algo[Middleware / Algorithm]
+    App --> Sys["System: Init / Health / Timestamp"]
+    Device --> BSP["BSP: CAN / UART / SPI / USB / OSPI / ADC"]
+    Sys --> BSP
+    BSP --> HAL[STM32 HAL / CMSIS]
+    App --> RTOS[FreeRTOS / CMSIS-RTOS V2]
+```
+
+### 工程目录
+
+```text
+User_File/
+├── BSP/                    外设总线驱动（CAN、UART、SPI、USB、OSPI、ADC）
+├── Device/
+│   ├── Onboard/            板载器件（BMI088、W25Q64JV、Power、WS2812、Buzzer、Key）
+│   └── Peripheral/         外接器件（DJI / DM / QD4310 电机、EricTool 调试工具）
+├── Middleware/
+│   ├── Algorithm/          23 个纯 C11 控制、轨迹、观测、滤波、辨识与数学模块
+│   └── Algorithm_Cpp/      可选的 C++17 矩阵、Kalman、EKF、MPC 模板头
+├── System/
+│   ├── Callback/           HAL 弱回调统一路由（TIM / EXTI / SPI / OSPI）
+│   ├── Critical/           统一临界区原语（sys_critical.h）
+│   ├── Health/             20 Hz 整车健康监控与安全判定（SYS_Health）
+│   ├── IMU/                VQF 姿态与零偏估计参数配置
+│   ├── Init/               外设与器件统一初始化及错误掩码
+│   └── Timestamp/          1 MHz 硬件微秒时间戳基准
+├── Task/                   CMSIS-RTOS V2 任务入口（1 kHz 控制、CAN 发送、IMU 解算、健康等）
+└── Application/            应用级控制策略（SpinMode、PowerControl）
+Core/                       CubeMX 生成的启动、外设与 FreeRTOS 配置
+Drivers/                    STM32H7 HAL / CMSIS 驱动
+Middlewares/                FreeRTOS、USB Device、CMSIS-DSP
+USB_DEVICE/                 USB CDC 接口实现
+User_Config/                自有链接脚本、FreeRTOS heap_5 补丁与探针烧录配置
+SystemView/                 SEGGER SystemView 与 RTT
+Tests/                      主机端算法、驱动边界与系统 HIL 回归测试套件
+docs/                       CAT_BSP 中文开发者手册与架构图生成/校验脚本
+cmake/                      GNU Arm / Clang 工具链与 CubeMX 构建接入
+```
+
+### 模块能力总览
+
+| 类别 | 已提供组件 | 源码与文档入口 |
+| :--- | :--- | :--- |
+| **外设总线 (BSP)** | FDCAN 队列发送、周期发送与接收分发、UART DMA+IDLE 双缓冲与错误恢复、SPI DMA/同步、USB CDC、OSPI、ADC | [User\_File/BSP](User_File/BSP) · [总线手册](docs/modules/bsp.md) |
+| **电机驱动** | DJI（M2006 / M3508 / GM6020）、达妙（MIT / 位置速度 / 速度 / 力位）、QDrive QD4310 | [DJI 文档](User_File/Device/Peripheral/Motor/DJImotor/dji_motor.md) · [达妙文档](User_File/Device/Peripheral/Motor/DMmotor/dm_motor.md) · [器件手册](docs/modules/devices.md) |
+| **惯性传感** | BMI088 FIFO / SPI DMA 采集、恒温加热 PWM 电压补偿、VQF 姿态与零偏估计 | [BMI088](User_File/Device/Onboard/BMI088) · [sys\_imu](User_File/System/IMU) |
+| **板载器件** | W25Q64JV 外部 Flash、24 V/5 V 电源输出与电压采样、WS2812、蜂鸣器、按键 | [Onboard](User_File/Device/Onboard) |
+| **经典控制与轨迹** | PID（微分先行 / D 支路 IIR / 变速分离积分）、SMC 滑模、DOB 扰动观测、三阶 S 曲线、Sugeno 模糊推理 | [Algorithm](User_File/Middleware/Algorithm) · [算法目录](docs/modules/algorithms.md) |
+| **现代与安全控制** | LQR 定长全状态反馈、CBF 标量解析与 QP 安全滤波、稀疏 Riccati + ADMM MPC、一/二阶 ESO、线性 ADRC + TD | [LQR](User_File/Middleware/Algorithm/LQR/alg_lqr.h) · [CBF](User_File/Middleware/Algorithm/CBF/alg_cbf.h) · [可选 C++17 MPC](User_File/Middleware/Algorithm_Cpp/alg_mpc.hpp) · [ESO](User_File/Middleware/Algorithm/ESO/alg_eso.h) · [ADRC](User_File/Middleware/Algorithm/ADRC/alg_adrc.h) |
+| **估计与滤波** | 可选 C++17 Kalman/EKF；C11 VQF、Alpha-Beta 变步长滤波、RLS 递推最小二乘、FIR / IIR、One Euro、多项式拟合微分 | [Filter](User_File/Middleware/Algorithm/Filter) · [RLS](User_File/Middleware/Algorithm/RLS) |
+| **数学与辅助** | Basic、Complex、定长向量和 3×3 矩阵、Quaternion、Slope、FSM、Queue、Pulse 周期分频 | [Algorithm](User_File/Middleware/Algorithm) |
+| **应用策略** | SpinMode（云台/底盘坐标变换与小陀螺速度前馈）、PowerControl（底盘功率限制与 RLS 辨识） | [SpinMode](User_File/Application/SpinMode) · [PowerControl](User_File/Application/PowerControl) · [系统与应用](docs/modules/system_and_apps.md) |
+| **系统与调试** | 统一初始化、临界区、回调分发、微秒时间戳、整车健康快照、EricTool（USB/UART） | [System](User_File/System) · [EricTool](User_File/Device/Peripheral/EricTool) |
+
+## 硬件与实时性设计
+
+### 1. STM32H7 内存与 DMA 布局
+
+工程通过 [h7\_memory.ld](User_Config/Linker/h7_memory.ld) 与 MPU 配置管理内存，FreeRTOS 采用 `heap_5`（默认总量 64 KiB = 48 KiB DTCMRAM + 16 KiB RAM_D1，DTCMRAM 份额可通过 `H7_FREERTOS_DTCM_HEAP_SIZE` 调整）：
+
+| 内存区域 | 起始地址 | 大小 | 用途与约束 |
+| :--- | :--- | :--- | :--- |
+| `DTCMRAM` | `0x20000000` | 128 KiB | 普通数据、栈、部分 FreeRTOS heap；DMA1/DMA2 不可直接访问 |
+| `RAM_DMA` | `0x24000000` | 64 KiB | `.dma_buffer`（32 字节对齐）；MPU 配为共享、不可缓存，无需手工 D-Cache 维护 |
+| `RAM_D1` | `0x24010000` | 256 KiB | `.ram_d1_data` 与部分 FreeRTOS heap |
+| `RAM_D2` / `RAM_D3` | `0x30000000` / `0x38000000` | 32 / 16 KiB | 其余 SRAM，使用时需核对对应 DMA 控制器可达性 |
+
+### 2. NVIC 抢占优先级分层
+
+下表列出主要应用外设的抢占优先级。数值越小优先级越高，各项子优先级为 `0`，配置见 [H7_BSP.ioc](H7_BSP.ioc)。
+
+| 抢占优先级 | 中断源 | 职责 |
+| :--- | :--- | :--- |
+| **5** | `TIM4`、`TIM5` | 1 kHz 控制节拍唤醒、1 MHz 硬件微秒时间戳基准 |
+| **6** | `SPI2`、`DMA1_Stream0/1`、`EXTI15_10` | BMI088 陀螺仪/加速度计中断与高频 SPI DMA 采集 |
+| **7** | `FDCAN1/2/3`（IT0 / IT1） | 电机与外设 CAN 实时收发 |
+| **8** | `TIM7`、`TIM8_UP_TIM13` | 辅助定时与外设控制 |
+| **9** | `USART1/2/3/6/10`、`UART5/7`、其余 `DMA1/2` | 串口 DMA 通信与遥测 |
+| **10** | `OCTOSPI2`、`MDMA`、`DMA2_Stream5` | 外部 Flash 与 ADC 采样 |
+| **11** | `OTG_HS` | USB CDC 通信 |
+
+### 3. 整车健康监控与声光联动
+
+[Status\_Task.c](User_File/Task/Status_Task.c) 以 **20 Hz（50 ms）** 汇总初始化错误、IMU、Flash、电源电压（默认欠压阈值 `SYS_HEALTH_MIN_POWER_V = 18.0f`）及所有已注册电机（通过 `Sys_Health_Register_Motor()` 接入，内置 DJI / DM / QD4310 在 `Init()` 时自动注册），写入全局快照 `SYS_Health`（`ABI_Version = 4`）。读取时核对 `ABI_Size`，并确认 `Sequence` 与 `Sequence_End` 相等且为偶数。读取期间 `Sequence` 应保持不变。
+
+| 整车状态 (`Overall_State`) | WS2812 指示灯 | 蜂鸣器提示 | 常见原因 (`Reason`) |
+| :--- | :--- | :--- | :--- |
+| `HEALTH_OK` | 绿灯常亮 | 静音 | 全部已注册设备在线且电源正常 |
+| `HEALTH_STARTING` / `HEALTH_UNINIT` | 青灯闪烁 | 静音 | 启动等待首帧（1 s 窗口）或外设未初始化 |
+| `HEALTH_WARN` | 蓝灯闪烁 | 静音 | IMU 存在可恢复异常（SPI 重试 / 离群帧 / 滤波复位） |
+| `HEALTH_OFFLINE` | 黄灯慢闪 | 切入时 800 Hz 短鸣 | 电机或传感器从未连上（`NO_DATA`）或中途超时（`STALE`） |
+| `HEALTH_FAULT` | 红灯快闪 | 每秒 2400 Hz 短鸣 50 ms | 硬件初始化失败（`INIT_FAILED`）、欠压、电机故障或时间戳异常 |
+
+- **调试静音**：在 EmberProbe / GDB 中将 `SYS_Health_Buzzer_Mute` 置 `1`（或调用 `Sys_Health_Set_Buzzer_Mute(true)`）即可静音，不影响灯效与 `Sys_Health_Is_Safe()` 安全判定。
+- **遥测绑定**：`EricTool_USB` 与 `EricTool_UART` 分别通过 `EricTool_USB_Set_Data(&EricTool_USB, channels, count)` 和 `EricTool_UART_Set_Data(&EricTool_UART, channels, count)` 绑定浮点指针数组，可直接绑定 `&SYS_Health.Power_Voltage_V`。USB 默认按 yaw、pitch、roll 顺序发送 BMI088 欧拉角，单位为 rad，数据每 5 ms 至多刷新一次。
+
+### 4. FreeRTOS 任务分工
+
+应用任务的创建优先级和栈大小来自 CubeMX 的 `FREERTOS.Tasks01` 配置。配置与创建代码见 [H7_BSP.ioc](H7_BSP.ioc) 和 [freertos.c](Core/Src/freertos.c)。
+
+| 任务 | CMSIS 优先级 | 栈大小 | 职责 |
+| :--- | :--- | ---: | :--- |
+| [`BMI088Task`](User_File/Task/BMI088_Task.c) | `osPriorityHigh2`（42） | 8 KiB | 响应 SPI/FIFO 事件，处理陀螺仪样本、执行 VQF 姿态解算，更新 IMU 健康诊断与欧拉角遥测 |
+| [`ControlTask`](User_File/Task/Control_Task.c) | `osPriorityHigh1`（41） | 8 KiB | 由 TIM4 以 1 kHz 唤醒，检查整车安全状态并提供正常控制与失能的应用扩展口 |
+| [`CanTxTask`](User_File/Task/Can_Tx_Task.c) | `osPriorityHigh`（40） | 4 KiB | 处理三路 CAN 的异步队列、周期帧与总线恢复，事件唤醒并以 1 ms 超时重试 |
+| [`TransportTask`](User_File/Task/Transport_Task.c) | `osPriorityNormal`（24） | 8 KiB | 初始化 USB CDC，发送 EricTool 的 IMU 遥测 |
+| [`TIM_1ms_Task`](User_File/Task/TIM_1ms_Task.c) | `osPriorityLow`（8） | 4 KiB | 分发后台周期回调，包括 Flash 超时、按键、UART 恢复、SPI 服务、ADC、灯效及每 128 ms 的 BMI088 温度读取与温控 |
+| [`StatusTask`](User_File/Task/Status_Task.c) | `osPriorityLow`（8） | 2 KiB | 以 20 Hz 汇总整车健康并驱动状态灯与蜂鸣器 |
+| [`InsTask`](User_File/Task/Ins_Task.c) | `osPriorityLow`（8） | 1 KiB | 预留惯性导航扩展口，当前阻塞等待应用事件 |
+| [`StorageTask`](User_File/Task/Storage_Task.c) | `osPriorityLow`（8） | 4 KiB | 预留存储扩展口，当前在启动后退出 |
+
+## 开发约定
+
+- **C 接口**　公开结构体和枚举使用 `typedef`，实例函数显式接收 `self` 指针。需要非零默认值时先调用对应的默认配置函数，再覆盖所需字段。无参函数声明写 `(void)`，公共头使用 `extern "C"` 保护以供 C++ 调用。
+- **并发与临界区**：统一调用 [sys\_critical.h](User_File/System/Critical/sys_critical.h) 的 `SYS_Enter_Critical()` / `SYS_Exit_Critical(primask)`，临界区应保持简短，**严禁调用 RTOS API 或执行耗时协议处理**。
+- **防御边界（外严内松）**：公开 API 入口与执行器最终输出严格校验；内部 `static` 函数与 1~2 kHz 热路径避免重复校验；禁止除零静默返回原值等掩盖错误的写法。
+- **CAN 使用说明**：`CAN_Tx_Perform()` 更新周期槽并唤醒 `Can_Tx_Task`，`CAN_Tx_Submit()` 进入对应总线独立 FIFO 队列；同一 `(FDCAN, ID)` 支持多回调注册，默认容量 `MAX_CAN_CALLBACKS = 32` 可通过编译宏覆盖。
+- **新增模块流程**：在对应层目录添加源码 → 在 `Init()` 中绑定资源 → 在根 [CMakeLists.txt](CMakeLists.txt) 注册源码与头文件路径（用户代码已启用 `-Wextra -Wdouble-promotion -Wshadow -Wstrict-prototypes`）→ 核对 DMA 内存段与 NVIC 优先级。
+
+## 文档与参考
+
+- 开发者手册：[CAT_BSP 文档中心](docs/index.md) · [内存与实时调度](docs/architecture/memory_dma_rtos.md) · [上手与移植指南](docs/guides/getting_started_and_porting.md)
+- 电机驱动说明：[DJI 电机驱动](User_File/Device/Peripheral/Motor/DJImotor/dji_motor.md) · [达妙电机驱动](User_File/Device/Peripheral/Motor/DMmotor/dm_motor.md)
+- 版本变更记录：[CHANGELOG.md](CHANGELOG.md)
+- 官方硬件参考：ST AN4891（STM32H7 系统架构与性能）、ST AN4839（STM32F7/H7 一级缓存）
+
+## 许可与致谢
+
+CAT_BSP 中由 MermaidFAR 持有版权的原创代码采用 [MIT 许可证](LICENSE)，允许在保留版权和许可声明的前提下使用、修改、分发及用于商业项目。STM32 HAL、CMSIS、FreeRTOS、SEGGER 及其他第三方组件保留各自原有版权与许可条款。
+
+- 感谢 **Kylin-6** 贡献达妙电机驱动、初版使用说明和 DJI 电机原始驱动（[PR #4](https://github.com/MermaidFAR/H7_BSP/pull/4)、[PR #5](https://github.com/MermaidFAR/H7_BSP/pull/5)）。
+- 部分驱动参考 [达妙 MC02 BSP](https://github.com/yssickjgd/damiao_mc02_bsp)，UART 实现参考 SCUT-Robotlab / 达妙 `drv_uart` 的组织方式，感谢相关开源项目与原作者。

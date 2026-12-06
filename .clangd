@@ -1,0 +1,21 @@
+CompileFlags:
+  Add:
+    - -ferror-limit=0
+    - -Wno-unknown-pragmas
+  CompilationDatabase: build/Debug
+Diagnostics:
+  Suppress:
+    - unused-includes
+  UnusedIncludes: None
+---
+If:
+  PathMatch: User_File/.*\.(c|h)
+CompileFlags:
+  Add: [-xc, -std=gnu11]
+---
+If:
+  PathMatch: User_File/Middleware/Algorithm_Cpp/.*\.hpp
+CompileFlags:
+  Compiler: arm-none-eabi-g++
+  Remove: [-xc, -std=gnu11, -std=c11, -Wstrict-prototypes]
+  Add: [-xc++, -std=c++17, -fno-rtti, -fno-exceptions]
