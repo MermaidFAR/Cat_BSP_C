@@ -133,6 +133,23 @@ static bool CBF_Scalar_Init(Struct_CBF_Scalar *self, Enum_CBF_Scalar_Mode mode, 
     return true;
 }
 
+/**
+ * @brief 标量一阶/二阶 CBF 统一解析投影。
+ * @details 令 \f$ c = -r v - f_0 \f$，由双侧屏障解出安全区间端点
+ * \f$ u_1 = (s(x_{\min} - x) + c) / b_0 \f$、\f$ u_2 = (s(x_{\max} - x) + c) / b_0 \f$，
+ * 按 \f$ \operatorname{sgn}(b_0) \f$ 确定 \f$ [u_{\mathrm{safe,min}}, u_{\mathrm{safe,max}}] \f$ 后与执行器限幅求交：
+ * \f[
+ * \begin{aligned}
+ * u_L &= \max(u_{\mathrm{safe,min}}, u_{\min}), \qquad u_U = \min(u_{\mathrm{safe,max}}, u_{\max}) \\
+ * u &=
+ * \begin{cases}
+ * \operatorname{clip}(u_{\mathrm{nom}}, u_L, u_U), & u_L \le u_U \\
+ * u_{\min}, & u_L > u_U \land u_{\mathrm{safe,max}} < u_{\min} \\
+ * u_{\max}, & u_L > u_U \land u_{\mathrm{safe,max}} \ge u_{\min}
+ * \end{cases}
+ * \end{aligned}
+ * \f]
+ */
 static bool CBF_Scalar_Filter(Struct_CBF_Scalar *self, Enum_CBF_Scalar_Mode mode, float nominal, float x, float v, float drift)
 {
     if (self->Mode != mode || !isfinite(nominal) || !isfinite(x) || !isfinite(v) || !isfinite(drift))
@@ -230,6 +247,18 @@ bool CBF_QP_Add_Constraint(Struct_CBF_QP *self, const float *a, float b)
     return true;
 }
 
+/**
+ * @brief 采用 Nesterov 加速对偶投影梯度与活动集投影牛顿收尾求解软松弛 CBF-QP。
+ * @details 取对偶梯度 Lipschitz 常数 Gershgorin 上界 \f$ L = \max_i \left(w^{-1} + \sum_{j=1}^{m} |\mathbf{a}_i^\top \mathbf{a}_j|\right) \f$
+ * 与步长 \f$ \eta = 1 / L \f$，第 \f$ k \f$ 步对偶更新为：
+ * \f[
+ * \begin{aligned}
+ * \boldsymbol{\lambda}^{(k+1)} &= \max\!\left(\mathbf{0},\; \mathbf{y}^{(k)} + \eta\,\mathbf{r}(\mathbf{y}^{(k)})\right) \\
+ * \mathbf{y}^{(k+1)} &= \boldsymbol{\lambda}^{(k+1)} + \frac{k}{k + 3}\left(\boldsymbol{\lambda}^{(k+1)} - \boldsymbol{\lambda}^{(k)}\right)
+ * \end{aligned}
+ * \f]
+ * 若在预算内未达容差，则调用原空间活动集牛顿步对候选解继续精修。
+ */
 bool CBF_QP_Solve(Struct_CBF_QP *self, const float *u_nom)
 {
     if (!self->Initialized || !CBF_Vector_Is_Finite(u_nom, self->Control_Dim))
@@ -344,6 +373,15 @@ static float CBF_QP_Dot(uint8_t dimension, const float *left, const float *right
     return value;
 }
 
+/**
+ * @brief 由对偶变量 \f$ \boldsymbol{\lambda} \f$ 恢复盒内原变量候选解与约束残差。
+ * \f[
+ * \begin{aligned}
+ * \mathbf{u}(\boldsymbol{\lambda}) &= \operatorname{clip}\!\left(\mathbf{u}_{\mathrm{nom}} + \mathbf{A}^\top \boldsymbol{\lambda},\; \mathbf{u}_{\min},\; \mathbf{u}_{\max}\right) \\
+ * r_i(\boldsymbol{\lambda}) &= b_i - \mathbf{a}_i^\top \mathbf{u}(\boldsymbol{\lambda}) - w^{-1}\lambda_i, \quad i = 1, \dots, m
+ * \end{aligned}
+ * \f]
+ */
 static bool CBF_QP_Evaluate(const Struct_CBF_QP *self, const float *nominal, const float *dual, float *candidate, float *residual)
 {
     memmove(candidate, nominal, self->Control_Dim * sizeof(float));
@@ -373,6 +411,16 @@ static bool CBF_QP_Evaluate(const Struct_CBF_QP *self, const float *nominal, con
     return true;
 }
 
+/**
+ * @brief 计算互补松弛 KKT 停止残差：
+ * \f[
+ * \rho(\boldsymbol{\lambda}) = \max_{1 \le i \le m}
+ * \begin{cases}
+ * |r_i|, & \lambda_i > 0 \\
+ * \max(0, r_i), & \lambda_i = 0
+ * \end{cases}
+ * \f]
+ */
 static float CBF_QP_Residual(const Struct_CBF_QP *self, const float *dual, const float *residual)
 {
     // 对偶变量为正时要求残差趋零，为零时允许非正残差。
@@ -385,6 +433,13 @@ static float CBF_QP_Residual(const Struct_CBF_QP *self, const float *dual, const
     return largest;
 }
 
+/**
+ * @brief 计算消去最优松弛 \f$ \delta_i = v_i(\mathbf{u}) \f$ 后的缩放原目标（价值函数）。
+ * \f[
+ * \Phi(\mathbf{u}) = w^{-1}\|\mathbf{u} - \mathbf{u}_{\mathrm{nom}}\|_2^2 + \sum_{i=1}^{m} v_i(\mathbf{u})^2, \qquad
+ * v_i(\mathbf{u}) = \max\!\left(0,\; b_i - \mathbf{a}_i^\top \mathbf{u}\right)
+ * \f]
+ */
 static float CBF_QP_Merit(const Struct_CBF_QP *self, const float *candidate, const float *nominal, float *violation)
 {
     float change[CBF_QP_MAX_CONTROL_DIM];
@@ -440,6 +495,16 @@ static bool CBF_QP_Solve_Direction(uint8_t dimension, float factor[][CBF_QP_MAX_
     return CBF_Vector_Is_Finite(direction, dimension);
 }
 
+/**
+ * @brief 在自由变量集 \f$ \mathcal{F} \f$ 上执行投影牛顿精修与回溯线搜索。
+ * @details 令负半梯度 \f$ \mathbf{g} = w^{-1}(\mathbf{u}_{\mathrm{nom}} - \mathbf{u}) + \sum_{i=1}^{m} v_i(\mathbf{u})\mathbf{a}_i \f$，
+ * 锁定贴界且下降方向朝外的分量，在自由子块上以 Cholesky 分解求解
+ * \f[
+ * \mathbf{H}_{\mathcal{F}\mathcal{F}}\,\Delta\mathbf{u}_{\mathcal{F}} = \mathbf{g}_{\mathcal{F}}, \qquad
+ * \mathbf{H}_{\mathcal{F}\mathcal{F}} = w^{-1}\mathbf{I} + \sum_{v_k(\mathbf{u}) > 0} (\mathbf{a}_k)_{\mathcal{F}}(\mathbf{a}_k)_{\mathcal{F}}^\top
+ * \f]
+ * 并按步长 \f$ \alpha \in \{1, 2^{-1}, \dots, 2^{-7}\} \f$ 做盒内投影回溯直至 \f$ \Phi(\mathbf{u}_{\mathrm{trial}}) \le \Phi(\mathbf{u}) \f$。
+ */
 static bool CBF_QP_Polish(Struct_CBF_QP *self, const float *nominal, float *candidate, uint32_t limit)
 {
     for (uint32_t iteration = 0; iteration <= limit; ++iteration)

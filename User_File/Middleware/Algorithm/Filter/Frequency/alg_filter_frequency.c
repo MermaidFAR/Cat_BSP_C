@@ -17,6 +17,15 @@ const float FREQUENCY_FILTER_DEFAULT_SAMPLING_FREQUENCY = 1000.0f;
 
 /**
  * @brief 计算对称窗权重, 调用前由Init验证类型与阶数
+ * @details 令 \f$c_n = \cos\!\left(\frac{2\pi n}{M}\right)\f$（\f$n = 0, \dots, M\f$，端点处显式返回精确边界值）：
+ * \f[
+ * w[n] = \begin{cases}
+ * 1, & \mathrm{Rectangular} \\
+ * 0.54 - 0.46 c_n, & \mathrm{Hamming} \\
+ * 0.5 - 0.5 c_n, & \mathrm{Hann} \\
+ * 0.42 - 0.5 c_n + 0.08(2 c_n^2 - 1), & \mathrm{Blackman}
+ * \end{cases}
+ * \f]
  */
 float FILTER_FREQUENCY_WINDOW_Value(Enum_Filter_Frequency_Window window,
                                     uint32_t index, uint32_t order)
@@ -49,6 +58,15 @@ float FILTER_FREQUENCY_WINDOW_Value(Enum_Filter_Frequency_Window window,
 static float Filter_Frequency_Calculate_Coefficient(const Struct_Filter_Frequency *self, uint32_t index, Enum_Filter_Frequency_Type type, float omega_low,
                                                     float omega_high, Enum_Filter_Frequency_Window window);
 
+/**
+ * @brief 初始化线性相位 FIR 滤波器系数并按通带参考频率归一化。
+ * @details 利用对称性 \f$\tilde{h}[n] = \tilde{h}[M - n]\f$，仅遍历 \f$i = 0, \dots, \lfloor M/2 \rfloor\f$ 计算参考增益
+ * \f[
+ * G(\omega_{\mathrm{ref}}) = \sum_{n=0}^{M} \tilde{h}[n]\cos\!\left(\left(n - \frac{M}{2}\right)\omega_{\mathrm{ref}}\right),
+ * \qquad h[i] = h[M - i] = \frac{\tilde{h}[i]}{G(\omega_{\mathrm{ref}})}
+ * \f]
+ * 其中低通/带阻取 \f$\omega_{\mathrm{ref}} = 0\f$，高通取 \f$\omega_{\mathrm{ref}} = \pi\f$，带通取 \f$\omega_{\mathrm{ref}} = \frac{\omega_L + \omega_H}{2}\f$。
+ */
 bool Filter_Frequency_Init(Struct_Filter_Frequency *self, float value_constrain_low, float value_constrain_high, Enum_Filter_Frequency_Type filter_frequency_type, float frequency_low, float frequency_high, float sampling_frequency, Enum_Filter_Frequency_Window window)
 {
     if (!self || !self->System_Function || !self->Input_Signal || self->Order == 0 || self->Order == UINT32_MAX ||
@@ -134,6 +152,18 @@ bool Filter_Frequency_Init(Struct_Filter_Frequency *self, float value_constrain_
     return (true);
 }
 
+/**
+ * @brief 计算单个未归一化的加窗理想冲激响应系数 \f$\tilde{h}[n] = w[n] \cdot h_{\mathrm{ideal}}[n]\f$。
+ * @details 令 \f$\delta_n = n - \frac{M}{2}\f$、\f$\mathrm{sinc}(x) = \frac{\sin x}{x}\f$：
+ * \f[
+ * h_{\mathrm{ideal}}[n] = \begin{cases}
+ * \dfrac{\omega_L}{\pi}\mathrm{sinc}(\delta_n \omega_L), & \mathrm{Lowpass} \\[6pt]
+ * \mathrm{sinc}(\delta_n \pi) - \dfrac{\omega_H}{\pi}\mathrm{sinc}(\delta_n \omega_H), & \mathrm{Highpass} \\[6pt]
+ * \dfrac{\omega_H}{\pi}\mathrm{sinc}(\delta_n \omega_H) - \dfrac{\omega_L}{\pi}\mathrm{sinc}(\delta_n \omega_L), & \mathrm{Bandpass} \\[6pt]
+ * \mathrm{sinc}(\delta_n \pi) + \dfrac{\omega_L}{\pi}\mathrm{sinc}(\delta_n \omega_L) - \dfrac{\omega_H}{\pi}\mathrm{sinc}(\delta_n \omega_H), & \mathrm{Bandstop}
+ * \end{cases}
+ * \f]
+ */
 static float Filter_Frequency_Calculate_Coefficient(const Struct_Filter_Frequency *self, uint32_t index, Enum_Filter_Frequency_Type type, float omega_low,
                                                     float omega_high, Enum_Filter_Frequency_Window window)
 {
@@ -167,6 +197,13 @@ void Filter_Frequency_Reset(Struct_Filter_Frequency *self)
     self->Out = 0.0f;
 }
 
+/**
+ * @brief 按环形缓冲区从最旧到最新样本的顺序执行对称 FIR 卷积。
+ * @details 因 \f$h[n] = h[M - n]\f$，下式与标准因果卷积等价：
+ * \f[
+ * y[k] = \sum_{n=0}^{M} h[n] \, x[k - M + n] = \sum_{n=0}^{M} h[n] \, x[k - n]
+ * \f]
+ */
 void Filter_Frequency_Calculate(Struct_Filter_Frequency *self)
 {
     self->Out = 0.0f;

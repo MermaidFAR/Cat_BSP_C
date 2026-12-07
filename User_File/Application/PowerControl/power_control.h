@@ -52,6 +52,21 @@ extern "C"
      * 调用方负责电机协议单位转换、功率预算来源、采样时序及实际命令发送。
      * 每个控制周期必须提供一帧新输入；无效输入或计算失败时输出清零。
      * 所有接口由同一执行上下文调用，或由调用方同步保护。
+     *
+     * 功率预测与统一缩放模型（对第 \f$i\f$ 台电机目标力矩 \f$\tau_i\f$、转速 \f$\omega_i\f$）：
+     * \f[
+     * \begin{aligned}
+     * P(s) &= P_{\mathrm{base}} + b\,s + a\,s^2, \qquad \tau_i^{\mathrm{out}} = s\,\tau_i,\quad s \in [0, 1] \\
+     * a &= k_c \sum_{i=1}^{N} \tau_i^2, \qquad b = \sum_{i=1}^{N} \max(0,\, \tau_i \omega_i) \\
+     * P_{\mathrm{base}} &= P_0 + k_f \sum_{i=1}^{N} |\omega_i|, \qquad
+     * P_{\mathrm{avail}} = \max(0,\, P_{\mathrm{limit}} - P_{\mathrm{res}})
+     * \end{aligned}
+     * \f]
+     * 超功率（\f$a + b + P_{\mathrm{base}} > P_{\mathrm{avail}} > P_{\mathrm{base}}\f$）时，令 \f$P_{\mathrm{rem}} = P_{\mathrm{avail}} - P_{\mathrm{base}}\f$，
+     * 求解 \f$a s^2 + b s = P_{\mathrm{rem}}\f$ 的有理化正根：
+     * \f[
+     * s = \frac{2 P_{\mathrm{rem}}}{b + \sqrt{b^2 + 4 a P_{\mathrm{rem}}}}
+     * \f]
      */
     typedef struct Struct_PowerControl
     {
@@ -78,7 +93,17 @@ extern "C"
 
     PowerControlOutput_t PowerControl_Get_Output(const Struct_PowerControl *self);
 
-    /** @brief 每帧新的、时间对齐的驱动功率样本最多调用一次，按速度与力矩平方的观测方向遗忘。 */
+    /**
+     * @brief 每帧新的、时间对齐的驱动功率样本最多调用一次，按速度与力矩平方的观测方向遗忘。
+     *
+     * 仅在所有电机满足 \f$\tau_i \omega_i \ge 0\f$ 且残余损耗非负时执行两维方向遗忘 RLS 拟合：
+     * \f[
+     * y = P_{\mathrm{meas}} - P_0 - \sum_{i=1}^{N} \tau_i \omega_i
+     * \approx \begin{bmatrix} \sum_{i=1}^{N} |\omega_i| & \sum_{i=1}^{N} \tau_i^2 \end{bmatrix}
+     * \begin{bmatrix} k_f \\ k_c \end{bmatrix}
+     * \f]
+     * 更新后按初始配置下界钳位：\f$k_f \leftarrow \max(k_{f,0}, \hat{k}_f)\f$、\f$k_c \leftarrow \max(k_{c,0}, \hat{k}_c)\f$。
+     */
     bool PowerControl_Update_Identification(Struct_PowerControl *self, float measured_power_w, const float *actual_torque_nm,
                                             const float *speed_rad_s);
 

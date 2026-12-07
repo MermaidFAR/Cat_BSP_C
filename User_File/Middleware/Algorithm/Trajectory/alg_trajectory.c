@@ -43,6 +43,10 @@ bool Trajectory_Init(Struct_Trajectory *self, float velocity_max, float accelera
 
 /**
  * @brief 对齐合法初始状态; 运动中 Reset 后默认保持该速度并将加速度平滑收至零
+ * @details 校验 \f$ |v_0| \le v_{\max} \f$、\f$ |a_0| \le a_{\max} \f$ 及加速度以最大加加速度归零时的速度极值：
+ * \f[
+ * v_{\mathrm{peak}} = v_0 + \frac{a_0 |a_0|}{2 j_{\max}}, \qquad |v_{\mathrm{peak}}| \le v_{\max}
+ * \f]
  * @return 失败时保留原状态和轨迹
  */
 bool Trajectory_Reset(Struct_Trajectory *self, float position, float velocity, float acceleration)
@@ -128,6 +132,16 @@ bool Trajectory_Set_Target_Velocity(Struct_Trajectory *self, float velocity)
     return (true);
 }
 
+/**
+ * @brief 恒加加速度段精确积分（持续时间 \f$ \tau \f$，加加速度 \f$ j \f$）。
+ * \f[
+ * \begin{aligned}
+ * p(\tau) &= p_0 + v_0 \tau + \frac{1}{2} a_0 \tau^2 + \frac{1}{6} j \tau^3 \\
+ * v(\tau) &= v_0 + a_0 \tau + \frac{1}{2} j \tau^2 \\
+ * a(\tau) &= a_0 + j \tau
+ * \end{aligned}
+ * \f]
+ */
 static Struct_Trajectory_State Trajectory_Integrate(const Struct_Trajectory_State *state, double jerk,
                                                     double time)
 {
@@ -141,6 +155,22 @@ static Struct_Trajectory_State Trajectory_Integrate(const Struct_Trajectory_Stat
 
 /**
  * @brief 从任意合法 v/a 过渡到目标速度及零加速度, 最多三个恒 jerk 段
+ * @details 令 \f$ \Delta v = v_{\mathrm{target}} - v_0 \f$、自然归零速度增量 \f$ \Delta v_0 = \dfrac{a_0 |a_0|}{2 j_{\max}} \f$，
+ * 方向符号 \f$ \sigma = +1 \f$（\f$ \Delta v \ge \Delta v_0 \f$）或 \f$ -1 \f$（\f$ \Delta v < \Delta v_0 \f$）：
+ * \f[
+ * \begin{aligned}
+ * a_{\mathrm{tri}} &= \sqrt{\max\!\left(0,\; \sigma j_{\max}\Delta v + \frac{a_0^2}{2}\right)}, \qquad
+ * a_{\mathrm{peak}} = \min(a_{\max}, a_{\mathrm{tri}}) \\
+ * T_1 &=
+ * \begin{cases}
+ * \max\!\left(0,\; \dfrac{\sigma \Delta v - (a_{\max}^2 - a_0^2 / 2)/j_{\max}}{a_{\max}}\right), & a_{\mathrm{tri}} > a_{\max} \\
+ * 0, & a_{\mathrm{tri}} \le a_{\max}
+ * \end{cases} \\
+ * T_0 &= \max\!\left(0,\; \frac{a_{\mathrm{peak}} - \sigma a_0}{j_{\max}}\right), \quad j_0 = +\sigma j_{\max}, \qquad
+ * j_1 = 0, \qquad
+ * T_2 = \frac{a_{\mathrm{peak}}}{j_{\max}}, \quad j_2 = -\sigma j_{\max}
+ * \end{aligned}
+ * \f]
  */
 static void Trajectory_Build_Velocity(const Struct_Trajectory *self, double velocity, double acceleration,
                                       double target, Struct_Trajectory_Segment segment[3])
@@ -189,6 +219,20 @@ static double Trajectory_Build_Position(const Struct_Trajectory *self, double mi
     return (state.Position);
 }
 
+/**
+ * @brief 规划 7 段零终速位置轨迹，求解 \f$ \Delta p(v_m, T_{\mathrm{cruise}}) = p_{\mathrm{target}} - p_0 \f$。
+ * @details 令 \f$ \Delta p_{\max} = \Delta p(+v_{\max}, 0) \f$、\f$ \Delta p_{\min} = \Delta p(-v_{\max}, 0) \f$：
+ * \f[
+ * (v_m, T_{\mathrm{cruise}}) =
+ * \begin{cases}
+ * \left(+v_{\max},\; \dfrac{\Delta p - \Delta p_{\max}}{v_{\max}}\right), & \Delta p \ge \Delta p_{\max} \\
+ * \left(-v_{\max},\; \dfrac{\Delta p_{\min} - \Delta p}{v_{\max}}\right), & \Delta p \le \Delta p_{\min} \\
+ * \left(v_m^*,\; 0\right), & \Delta p_{\min} < \Delta p < \Delta p_{\max}
+ * \end{cases}
+ * \f]
+ * 其中中间速度 \f$ v_m^* \in [-v_{\max}, v_{\max}] \f$ 在 \f$ \Delta p(v_m^*, 0) = \Delta p \f$ 处由至多 64 次二分求得；
+ * 达到浮点精度极限时，在非零 \f$ v_m^* \f$ 下以匀速巡航段 \f$ T_{\mathrm{cruise}} = (\Delta p - \Delta p(v_m^*, 0)) / v_m^* \f$ 补齐残余位移。
+ */
 static bool Trajectory_Plan_Position(const Struct_Trajectory *self, Struct_Trajectory_Profile *profile)
 {
     double distance = self->Target - self->State.Position;
@@ -271,6 +315,9 @@ static bool Trajectory_Plan_Velocity(const Struct_Trajectory *self, Struct_Traje
     return (Trajectory_Check_Profile(self, profile, state.Position));
 }
 
+/**
+ * @brief 校验候选轨迹各段端点与段内速度极值（\f$ \tau^* = -a_0 / j \in (0, T) \f$ 处 \f$ a(\tau^*) = 0 \f$）以及终态误差容差。
+ */
 static bool Trajectory_Check_Profile(const Struct_Trajectory *self, const Struct_Trajectory_Profile *profile,
                                      double distance)
 {
@@ -318,6 +365,9 @@ static bool Trajectory_Check_Profile(const Struct_Trajectory *self, const Struct
             fabs(state.Acceleration) <= acceleration_tolerance);
 }
 
+/**
+ * @brief 沿当前分段轨迹精确积分推进一个采样周期 \f$ \Delta t \f$；所有段结束后按终速匀速积分 \f$ p \leftarrow p + v\,\Delta t_{\mathrm{rem}} \f$。
+ */
 static void Trajectory_Advance(Struct_Trajectory *self)
 {
     double remaining = self->D_T;

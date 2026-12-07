@@ -44,6 +44,15 @@ bool Fuzzy_Sugeno_Init(Struct_Fuzzy_Sugeno *self, const Struct_Fuzzy_Sugeno_Conf
 
 /**
  * @brief 对两个输入执行一次推理
+ * @details 在激活单元 \f$ [x_i, x_{i+1}] \times [y_j, y_{j+1}] \f$ 上以比例 \f$ (\alpha_1, \alpha_2) \in [0, 1]^2 \f$
+ * 对四角规则后件做双线性加权：
+ * \f[
+ * \begin{aligned}
+ * l_m &= (1 - \alpha_1) R_{i,j,m} + \alpha_1 R_{i+1,j,m} \\
+ * h_m &= (1 - \alpha_1) R_{i,j+1,m} + \alpha_1 R_{i+1,j+1,m} \\
+ * \mathrm{out}_m &= (1 - \alpha_2) l_m + \alpha_2 h_m
+ * \end{aligned}
+ * \f]
  * @param out 调用方提供的Output_Count个float, 不得与节点或规则表重叠
  * @return 未初始化、输出指针为空或输入无效时返回false且不写输出
  */
@@ -101,6 +110,17 @@ static bool Fuzzy_Sugeno_Check_Nodes(const float *nodes, uint16_t count)
     return (true);
 }
 
+/**
+ * @brief 二分定位输入所在节点区间 \f$ [x_i, x_{i+1}] \f$ 并计算三角/肩形隶属比例。
+ * \f[
+ * (i, \alpha) =
+ * \begin{cases}
+ * (0,\; 0), & u \le x_0 \\
+ * (N - 2,\; 1), & u \ge x_{N-1} \\
+ * \left(i,\; \dfrac{u - x_i}{x_{i+1} - x_i}\right), & x_i \le u < x_{i+1}
+ * \end{cases}
+ * \f]
+ */
 static uint16_t Fuzzy_Sugeno_Find_Interval(const float *nodes, uint16_t count, float input, float *ratio)
 {
     if (input <= nodes[0])

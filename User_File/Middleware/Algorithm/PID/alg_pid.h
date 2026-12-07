@@ -54,6 +54,26 @@ typedef struct
  * @note 先 Init 后计算；参数须为有限值，D_T > 0 且与实际计算周期一致。
  *       Dead_Zone、Out_Max 为非负值；Init 保留 PID 历史，D 滤波启停规则见 Init。
  *       死区仅归零有效误差；已有积分、微分和前馈分量仍按当前状态输出。
+ * @details 离散控制律由连续死区、变速积分、积分分离与抗饱和、微分先行/滤波及目标差分前馈组成。
+ * 令原始误差 \f$ e_{\mathrm{raw},k} = r_k - y_k \f$，连续死区有效误差 \f$ e_k \f$ 与阈值判据幅值 \f$ a_k \f$ 为：
+ * \f[
+ * e_k =
+ * \begin{cases}
+ * 0, & |e_{\mathrm{raw},k}| \le d_z \\
+ * e_{\mathrm{raw},k} - d_z, & e_{\mathrm{raw},k} > d_z \\
+ * e_{\mathrm{raw},k} + d_z, & e_{\mathrm{raw},k} < -d_z
+ * \end{cases}, \qquad
+ * a_k =
+ * \begin{cases}
+ * 0, & |e_{\mathrm{raw},k}| \le d_z \\
+ * |e_{\mathrm{raw},k}|, & |e_{\mathrm{raw},k}| > d_z
+ * \end{cases}
+ * \f]
+ * 合成输出（当 \f$ u_{\max} \neq 0 \f$ 时施加对称限幅）：
+ * \f[
+ * u_{\mathrm{raw},k} = K_P e_k + u_{I,k} + u_{D,k} + K_F (r_k - r_{k-1}), \qquad
+ * u_k = \operatorname{clip}\!\left(u_{\mathrm{raw},k},\; -u_{\max},\; u_{\max}\right)
+ * \f]
  */
 typedef struct Struct_PID
 {
@@ -115,6 +135,12 @@ void PID_Init(Struct_PID *self, const PID_InitTypeDef *cfg);
 float PID_Get_Target(const Struct_PID *self);
 float PID_Get_Now(const Struct_PID *self);
 float PID_Get_Error(const Struct_PID *self);
+/**
+ * @brief 执行一步周期 PID 计算（比例、变速/分离限幅积分、可选滤波微分与目标差分前馈）。
+ * @details 积分项在 \f$ K_I = 0 \f$ 或 \f$ \theta_{\mathrm{sep}} \neq 0 \land a_k \ge \theta_{\mathrm{sep}} \f$ 时清零；
+ * 否则按 \f$ I_k = \operatorname{clip}(I_{k-1} + \gamma_k \Delta t\, e_k,\; -|I_{\mathrm{out,max}} / K_I|,\; |I_{\mathrm{out,max}} / K_I|) \f$ 更新，
+ * 微分项差分取 \f$ e_k - e_{k-1} \f$（普通）或 \f$ y_{k-1} - y_k \f$（微分先行）。
+ */
 void PID_TIM_Calculate_PeriodElapsedCallback(Struct_PID *self);
 
 void PID_Default_Config(PID_InitTypeDef *cfg);

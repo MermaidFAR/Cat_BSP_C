@@ -13,6 +13,19 @@ static bool Filter_Alpha_Beta_Update_State(Struct_Filter_Alpha_Beta *self, float
 
 /* Private functions ---------------------------------------------------------*/
 
+/**
+ * @brief 按临界阻尼离散二重极点 \f$z = e^{-s}\f$（\f$s = \Delta t / \tau\f$）计算增益 \f$(\alpha, \beta)\f$。
+ * @details 令极点距单位圆距离 \f$p = 1 - e^{-s}\f$，小步长时采用 4 阶泰勒展开避免相近数相减误差：
+ * \f[
+ * p = \begin{cases}
+ * s - \dfrac{s^2}{2} + \dfrac{s^3}{6} - \dfrac{s^4}{24}, & s < 0.01 \\[6pt]
+ * 1 - e^{-s}, & s \ge 0.01
+ * \end{cases}
+ * \f]
+ * \f[
+ * \alpha = p(2 - p), \qquad \beta = p^2
+ * \f]
+ */
 static void Alpha_Beta_Calculate_Gains(float tau, float d_t, float *alpha, float *beta)
 {
     const float step = d_t / tau;
@@ -120,6 +133,18 @@ bool Filter_Alpha_Beta_Update(Struct_Filter_Alpha_Beta *self, float measurement,
     return (Filter_Alpha_Beta_Update_State(self, measurement, d_t, alpha, beta / d_t));
 }
 
+/**
+ * @brief 执行一步常速度预测与残差校正。
+ * @details 首次有效样本置 \f$\hat{x}_0 = z_0,\; \hat{v}_0 = 0\f$；此后给定 \f$\Delta t\f$、\f$\alpha\f$ 与 \f$K_v\f$：
+ * \f[
+ * \begin{aligned}
+ * \hat{x}_{k|k-1} &= \hat{x}_{k-1} + \hat{v}_{k-1} \Delta t \\
+ * r_k &= z_k - \hat{x}_{k|k-1} \\
+ * \hat{x}_k &= \hat{x}_{k|k-1} + \alpha r_k \\
+ * \hat{v}_k &= \hat{v}_{k-1} + K_v r_k
+ * \end{aligned}
+ * \f]
+ */
 static bool Filter_Alpha_Beta_Update_State(Struct_Filter_Alpha_Beta *self, float measurement, float d_t,
                                            float alpha, float velocity_gain)
 {
@@ -145,7 +170,13 @@ static bool Filter_Alpha_Beta_Update_State(Struct_Filter_Alpha_Beta *self, float
     return (true);
 }
 
-/** @brief 从最后估计时刻外推，非法步长或计算溢出时返回当前位置。 */
+/**
+ * @brief 从最后估计时刻外推，非法步长或计算溢出时返回当前位置。
+ * @details 对于 \f$\Delta t_{\mathrm{pred}} \ge 0\f$：
+ * \f[
+ * \hat{x}(t_k + \Delta t_{\mathrm{pred}}) = \hat{x}_k + \hat{v}_k \Delta t_{\mathrm{pred}}
+ * \f]
+ */
 float Filter_Alpha_Beta_Predict_Position(const Struct_Filter_Alpha_Beta *self, float delta_t)
 {
     if (!self->Initialized_Flag || !isfinite(delta_t) || delta_t < 0.0f)

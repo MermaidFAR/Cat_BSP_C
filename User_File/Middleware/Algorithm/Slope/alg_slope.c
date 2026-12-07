@@ -33,7 +33,22 @@ void Slope_Init(Struct_Slope *self, float increase_value, float decrease_value, 
 
 /**
  * @brief 斜坡函数调整值, 计算周期取决于调用者
- *
+ * @details 确定起步点 \f$ s_k \f$ 后，令剩余量 \f$ e_k = r_k - s_k \f$，按运动方向是否使幅值减小选取步长 \f$ \Delta_k \f$ 并更新规划值：
+ * \f[
+ * \begin{aligned}
+ * s_k &=
+ * \begin{cases}
+ * y_k, & \mathrm{SLOPE\_FIRST\_REAL} \land \left(p_{k-1} \le y_k \le r_k \lor r_k \le y_k \le p_{k-1}\right) \\
+ * p_{k-1}, & \text{otherwise}
+ * \end{cases} \\
+ * \Delta_k &=
+ * \begin{cases}
+ * \Delta_{\mathrm{dec}}, & s_k e_k < 0 \\
+ * \Delta_{\mathrm{inc}}, & s_k e_k \ge 0
+ * \end{cases}, \qquad
+ * p_k = s_k + \operatorname{clip}\!\left(e_k,\; -\Delta_k,\; \Delta_k\right)
+ * \end{aligned}
+ * \f]
  */
 void Slope_TIM_Calculate_PeriodElapsedCallback(Struct_Slope *self)
 {

@@ -62,6 +62,9 @@ Struct_Complex_f32 Complex_Scale(Struct_Complex_f32 a, float scale)
     return Complex_Create(a.Real * scale, a.Imaginary * scale);
 }
 
+/**
+ * @brief 复数乘法：\f$ a b = (a_r b_r - a_i b_i) + \mathrm{i}(a_r b_i + a_i b_r) \f$。
+ */
 Struct_Complex_f32 Complex_Mul(Struct_Complex_f32 a, Struct_Complex_f32 b)
 {
     return Complex_Create(a.Real * b.Real - a.Imaginary * b.Imaginary,
@@ -78,21 +81,33 @@ static float norm_squared(Struct_Complex_f32 a)
     return a.Real * a.Real + a.Imaginary * a.Imaginary;
 }
 
+/**
+ * @brief 计算复数模长 \f$ |z| = \sqrt{a^2 + b^2} \f$。
+ */
 float Complex_Norm(Struct_Complex_f32 a)
 {
     return sqrtf(norm_squared(a));
 }
 
+/**
+ * @brief 计算复数辐角 \f$ \arg(z) = \operatorname{atan2}(b, a) \f$。
+ */
 float Complex_Angle(Struct_Complex_f32 a)
 {
     return atan2f(a.Imaginary, a.Real);
 }
 
+/**
+ * @brief 将复数归一化为单位复数 \f$ \hat{z} = z / |z| \f$。
+ */
 Struct_Complex_f32 Complex_Normalize(Struct_Complex_f32 a)
 {
     return Complex_Scale(a, 1.0f / Complex_Norm(a));
 }
 
+/**
+ * @brief 计算复数倒数；当 \f$ |z|^2 \le \varepsilon \f$ 时返回 \f$ 1 + 0\mathrm{i} \f$，否则返回 \f$ \bar{z} / |z|^2 \f$。
+ */
 Struct_Complex_f32 Complex_Inverse(Struct_Complex_f32 a)
 {
     float squared = norm_squared(a);
@@ -103,6 +118,9 @@ Struct_Complex_f32 Complex_Inverse(Struct_Complex_f32 a)
     return Complex_Scale(Complex_Conjugate(a), 1.0f / squared);
 }
 
+/**
+ * @brief 计算复数除法；当 \f$ |b|^2 \le \varepsilon \f$ 时返回 \f$ a \f$，否则返回 \f$ (a \bar{b}) / |b|^2 \f$。
+ */
 Struct_Complex_f32 Complex_Div(Struct_Complex_f32 a, Struct_Complex_f32 b)
 {
     float squared = norm_squared(b);
@@ -113,12 +131,25 @@ Struct_Complex_f32 Complex_Div(Struct_Complex_f32 a, Struct_Complex_f32 b)
     return Complex_Scale(Complex_Mul(a, Complex_Conjugate(b)), 1.0f / squared);
 }
 
+/**
+ * @brief 生成复数乘法矩阵：
+ * \f[
+ * \mathbf{M}(z) =
+ * \begin{bmatrix}
+ * a & -b \\
+ * b & a
+ * \end{bmatrix}
+ * \f]
+ */
 Struct_Mat2_f32 Complex_To_Self_Matrix(Struct_Complex_f32 a)
 {
     Struct_Mat2_f32 m = {{a.Real, -a.Imaginary, a.Imaginary, a.Real}};
     return m;
 }
 
+/**
+ * @brief 生成二维旋转矩阵；\f$ |z|^2 \le \varepsilon \f$ 时返回 \f$ \mathbf{I}_2 \f$，否则返回 \f$ \mathbf{M}(z / |z|) \f$。
+ */
 Struct_Mat2_f32 Complex_To_Rotation_Matrix(Struct_Complex_f32 a)
 {
     if (norm_squared(a) <= Matrix_Compare_Epsilon)

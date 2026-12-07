@@ -11,6 +11,11 @@
 
 /**
  * @brief 配置固定采样周期及滤波参数, 成功后清空历史, 首帧对齐输入
+ * @details 预计算采样频率 \f$f_s = \frac{1}{\Delta t}\f$ 与导数低通平滑系数：
+ * \f[
+ * \alpha_d = \frac{1}{1 + \dfrac{f_s}{2\pi f_{c,d}}}
+ * \f]
+ * 并校核 \f$\alpha_{\min} = \bigl(1 + \frac{f_s}{2\pi f_{c,\min}}\bigr)^{-1} > 0\f$ 有效。
  * @param min_cutoff_frequency 最低截止频率, Hz, 大于0
  * @param beta 速度对截止频率的影响系数, 非负, 数值依赖输入单位
  * @param derivative_cutoff_frequency 速度估计的低通截止频率, Hz, 大于0
@@ -63,6 +68,19 @@ void Filter_One_Euro_Reset(Struct_Filter_One_Euro *self, float value)
     self->Initialized_Flag = true;
 }
 
+/**
+ * @brief 执行一次 One Euro 2023 修正版自适应低通滤波。
+ * @details 更新方程：
+ * \f[
+ * \begin{aligned}
+ * \dot{x}_k &= (x_k - \hat{x}_{k-1}) f_s \\
+ * \hat{\dot{x}}_k &= \hat{\dot{x}}_{k-1} + \alpha_d \bigl(\dot{x}_k - \hat{\dot{x}}_{k-1}\bigr) \\
+ * f_{c,k} &= f_{c,\min} + \beta \lvert \hat{\dot{x}}_k \rvert \\
+ * \alpha_k &= \frac{1}{1 + \dfrac{f_s}{2\pi f_{c,k}}} \\
+ * \hat{x}_k &= \hat{x}_{k-1} + \alpha_k \bigl(x_k - \hat{x}_{k-1}\bigr)
+ * \end{aligned}
+ * \f]
+ */
 void Filter_One_Euro_TIM_Calculate_PeriodElapsedCallback(Struct_Filter_One_Euro *self)
 {
     if (!self->Initialized_Flag)

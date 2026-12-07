@@ -15,6 +15,10 @@
 
 /**
  * @brief 初始化一阶IIR低通滤波器
+ * @details 按匹配极点法计算一阶平滑系数（截止频率限幅至 \f$f_c = \mathrm{clip}(f_{\mathrm{cut}}, 0, f_s / 2)\f$）：
+ * \f[
+ * \alpha = 1 - \exp\!\left(-\frac{2\pi f_c}{f_s}\right) \in [0, 1]
+ * \f]
  *
  * @param cutoff_frequency 截止频率, Hz
  * @param sampling_frequency 采样频率, Hz
@@ -45,6 +49,10 @@ void Filter_IIR_First_Order_Init(Struct_Filter_IIR_First_Order *self, float cuto
 
 /**
  * @brief 执行一次一阶IIR低通滤波
+ * @details 递推差分方程：
+ * \f[
+ * y[k] = y[k-1] + \alpha\bigl(x[k] - y[k-1]\bigr)
+ * \f]
  */
 void Filter_IIR_First_Order_TIM_Calculate_PeriodElapsedCallback(Struct_Filter_IIR_First_Order *self)
 {
@@ -58,6 +66,11 @@ void Filter_IIR_First_Order_TIM_Calculate_PeriodElapsedCallback(Struct_Filter_II
 
 /**
  * @brief 初始化二阶IIR陷波滤波器
+ * @details 当 \f$0 < f_0 < f_s / 2\f$ 且 \f$Q > 0\f$ 时，令 \f$\omega_0 = \frac{2\pi f_0}{f_s}\f$、
+ * \f$\alpha = \frac{\sin\omega_0}{2Q}\f$、\f$a_0 = 1 + \alpha\f$：
+ * \f[
+ * b_0 = b_2 = \frac{1}{a_0}, \qquad b_1 = a_1 = \frac{-2\cos\omega_0}{a_0}, \qquad a_2 = \frac{1 - \alpha}{a_0}
+ * \f]
  *
  * @param center_frequency 陷波中心频率, Hz
  * @param sampling_frequency 采样频率, Hz
@@ -103,6 +116,10 @@ void Filter_IIR_Second_Order_Notch_Init(Struct_Filter_IIR_Second_Order_Notch *se
 
 /**
  * @brief 执行一次二阶IIR陷波滤波
+ * @details 直接 I 型差分方程：
+ * \f[
+ * y[k] = b_0 x[k] + b_1 x[k-1] + b_2 x[k-2] - a_1 y[k-1] - a_2 y[k-2]
+ * \f]
  */
 void Filter_IIR_Second_Order_Notch_TIM_Calculate_PeriodElapsedCallback(
     Struct_Filter_IIR_Second_Order_Notch *self)
@@ -130,6 +147,15 @@ void Filter_IIR_Second_Order_Notch_TIM_Calculate_PeriodElapsedCallback(
 
 /**
  * @brief 初始化二阶IIR低通滤波器
+ * @details 当 \f$0 < f_c < f_s / 2\f$ 且 \f$Q > 0\f$ 时，令 \f$\omega_0 = \frac{2\pi f_c}{f_s}\f$、
+ * \f$\alpha = \frac{\sin\omega_0}{2Q}\f$、\f$a_0 = 1 + \alpha\f$、
+ * \f$1 - \cos\omega_0 = 2\sin^2(\omega_0 / 2)\f$：
+ * \f[
+ * \begin{aligned}
+ * b_0 &= b_2 = \frac{\sin^2(\omega_0 / 2)}{a_0}, \qquad b_1 = \frac{2\sin^2(\omega_0 / 2)}{a_0} \\
+ * a_1 &= \frac{-2\cos\omega_0}{a_0}, \qquad a_2 = \frac{1 - \alpha}{a_0}
+ * \end{aligned}
+ * \f]
  *
  * @param cutoff_frequency 截止频率, Hz
  * @param sampling_frequency 采样频率, Hz
@@ -178,6 +204,10 @@ void Filter_IIR_Second_Order_Low_Pass_Init(Struct_Filter_IIR_Second_Order_Low_Pa
 
 /**
  * @brief 执行一次二阶IIR低通滤波
+ * @details 直接 I 型差分方程：
+ * \f[
+ * y[k] = b_0 x[k] + b_1 x[k-1] + b_2 x[k-2] - a_1 y[k-1] - a_2 y[k-2]
+ * \f]
  */
 void Filter_IIR_Second_Order_Low_Pass_TIM_Calculate_PeriodElapsedCallback(
     Struct_Filter_IIR_Second_Order_Low_Pass *self)

@@ -64,6 +64,23 @@ extern "C"
      *       锁定与底盘跟随使用相同的 -vw 前馈，区别在于上层生成 vw 的控制策略。
      *       forward 依据指令而非实测角速度，叠加到云台相对底盘的速度目标。
      *       模块不做单位换算、减速比换算或速度限幅，由调用方在接入控制环时处理。
+     *
+     * 相对角归一化与二维速度旋转变换：
+     * \f[
+     * \Delta\theta = \operatorname{wrap}_{[-\pi,\ \pi)}(\theta - \theta_0), \qquad
+     * \begin{bmatrix} x \\ y \end{bmatrix} =
+     * \begin{bmatrix} \cos\Delta\theta & -\sin\Delta\theta \\ \sin\Delta\theta & \cos\Delta\theta \end{bmatrix}
+     * \begin{bmatrix} v_x \\ v_y \end{bmatrix}
+     * \f]
+     * 角速度直通与相对速度前馈：
+     * \f[
+     * w = v_w, \qquad
+     * \mathrm{forward} =
+     * \begin{cases}
+     * 0, & \text{SPIN\_MODE\_GIMBAL\_FOLLOW} \\
+     * -w, & \text{SPIN\_MODE\_GIMBAL\_LOCK / SPIN\_MODE\_CHASSIS\_FOLLOW}
+     * \end{cases}
+     * \f]
      */
     typedef struct Struct_SpinMode
     {

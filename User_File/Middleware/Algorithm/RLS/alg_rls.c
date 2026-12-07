@@ -8,7 +8,9 @@
 #include <float.h>
 #include <math.h>
 
-// 对称矩阵的 Cholesky 分解 P = L Lᵀ。
+/**
+ * @brief 对称正定协方差矩阵的下三角 Cholesky 分解 \f$ \mathbf{P} = \mathbf{L}\mathbf{L}^\top \f$。
+ */
 static bool RLS_Cholesky(double matrix[][RLS_MAX_DIMENSION],
                          double lower[][RLS_MAX_DIMENSION], uint8_t dimension)
 {
@@ -80,6 +82,22 @@ bool RLS_Update_Directional(Struct_RLS *self, const float *features, float measu
     return RLS_Update_Sample(self, features, measurement, true);
 }
 
+/**
+ * @brief 统一执行标准 RLS 或方向遗忘 SIFt-RLS 单样本更新。
+ * @details 方向遗忘模式在 \f$ \lambda < 1 \land P_0 \|\boldsymbol{\varphi}_k\|_2^2 \ge 1 - \lambda \f$ 时构造先验协方差
+ * \f[
+ * \mathbf{P}_{\mathrm{prior}} = \mathbf{P}_{k-1} + \frac{1 - \lambda}{\lambda\,\|\mathbf{L}^{-1}\boldsymbol{\varphi}_k\|_2^2}\,\boldsymbol{\varphi}_k \boldsymbol{\varphi}_k^\top, \qquad \lambda_{\mathrm{eff}} = 1
+ * \f]
+ * 标准模式取 \f$ \mathbf{P}_{\mathrm{prior}} = \mathbf{P}_{k-1},\; \lambda_{\mathrm{eff}} = \lambda \f$。随后执行测量校正与对称化协方差更新：
+ * \f[
+ * \begin{aligned}
+ * \mathbf{k}_k &= \frac{\mathbf{P}_{\mathrm{prior}}\boldsymbol{\varphi}_k}{\lambda_{\mathrm{eff}} + \boldsymbol{\varphi}_k^\top \mathbf{P}_{\mathrm{prior}}\boldsymbol{\varphi}_k} \\
+ * \hat{\boldsymbol{\theta}}_k &= \hat{\boldsymbol{\theta}}_{k-1} + \mathbf{k}_k \left(y_k - \boldsymbol{\varphi}_k^\top \hat{\boldsymbol{\theta}}_{k-1}\right) \\
+ * \mathbf{P}_k &= \frac{1}{\lambda_{\mathrm{eff}}}\left(\frac{\mathbf{P}_{\mathrm{prior}} + \mathbf{P}_{\mathrm{prior}}^\top}{2} - \mathbf{k}_k \boldsymbol{\varphi}_k^\top \mathbf{P}_{\mathrm{prior}}\right)
+ * \end{aligned}
+ * \f]
+ * 提交前校验 \f$ P_{ii} > 0 \f$ 且所有 \f$ 2 \times 2 \f$ 主子式满足 \f$ \dfrac{P_{ij}^2}{P_{ii} P_{jj}} < 1 \f$。
+ */
 static bool RLS_Update_Sample(Struct_RLS *self, const float *features, float measurement, bool directional)
 {
     if (!self->Initialized_Flag || features == NULL || !isfinite(measurement))

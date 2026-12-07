@@ -56,6 +56,13 @@ void LQR_Set_Now(Struct_LQR *self, const float *state)
     memmove(self->X_Now, state, self->State_Dim * sizeof(float));
 }
 
+/**
+ * @brief 执行全状态线性反馈与逐通道限幅计算。
+ * \f[
+ * u_i = \operatorname{clip}\!\left(\sum_{j=0}^{n-1} K_{ij}\left(x_{\mathrm{ref},j} - x_{\mathrm{now},j}\right),\; u_{\min,i},\; u_{\max,i}\right), \quad i = 0, \dots, m - 1
+ * \f]
+ * 若任一通道累加结果为非有限数，则全部输出回退为 \f$ \operatorname{clip}(0, u_{\min,i}, u_{\max,i}) \f$ 并返回 false。
+ */
 bool LQR_TIM_Calculate_PeriodElapsedCallback(Struct_LQR *self)
 {
     for (size_t i = 0; i < self->Control_Dim; ++i)

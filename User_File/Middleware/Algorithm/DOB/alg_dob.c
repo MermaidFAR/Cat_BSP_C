@@ -31,6 +31,12 @@ void DOB_First_Order_Set_Input(Struct_DOB_First_Order *self, float input)
  * @param d_t 固定采样周期, s, 大于0
  * @return 参数及系数有效时返回true, 否则保留原配置和状态并返回false
  * @note 极点频率不是整个Q的-3dB截止频率; 非零初始测量需另行Reset对齐。
+ * @details 离散系数计算公式：
+ * \f[
+ * \beta = 1 - e^{-\Delta t / \tau}, \qquad
+ * \alpha = 1 - e^{-2\pi f_c \Delta t}, \qquad
+ * g_{\Delta} = \frac{\alpha}{K \beta}
+ * \f]
  */
 bool DOB_First_Order_Init(Struct_DOB_First_Order *self, float gain, float time_constant, float filter_frequency, float d_t)
 {
@@ -85,6 +91,13 @@ void DOB_First_Order_Reset(Struct_DOB_First_Order *self, float now)
  * @brief 按配置采样周期执行一次扰动观测
  * @details 逆模型残差为(y[k]-(1-beta)*y[k-1])/(Gain*beta)-u[k-1]。
  * 第一级将残差与低通合并计算, 再串联第二级低通, 不先生成未滤波的差分商。
+ * \f[
+ * \begin{aligned}
+ * \tilde{d}_{k-1} &= \frac{y_k - (1 - \beta) y_{k-1}}{K \beta} - u_{k-1} = \frac{y_k - y_{k-1}}{K \beta} + K^{-1} y_{k-1} - u_{k-1} \\
+ * q_{1,k} &= q_{1,k-1} + g_{\Delta}(y_k - y_{k-1}) + \alpha\left(K^{-1} y_{k-1} - u_{k-1} - q_{1,k-1}\right) \\
+ * \hat{d}_k &= \hat{d}_{k-1} + \alpha\left(q_{1,k} - \hat{d}_{k-1}\right)
+ * \end{aligned}
+ * \f]
  * @note 每次调用前更新Now和Input; 一个采样周期计算一次。
  */
 void DOB_First_Order_TIM_Calculate_PeriodElapsedCallback(Struct_DOB_First_Order *self)

@@ -23,11 +23,28 @@
 
 /**
  * @brief Reusable, Kalman滤波器算法
+ * @details 设状态维度 \f$n = \mathrm{State\_Dimension}\f$、输入维度 \f$m = \mathrm{Input\_Dimension}\f$、
+ * 测量维度 \f$p = \mathrm{Measurement\_Dimension}\f$。
  *
- * 系统模型
- * x_k = A * x_{k-1} + B * u_k + w_k
- * z_k = H * x_k + v_k
- * 其中, w_k ~ N(0, Q), v_k ~ N(0, R)
+ * 系统模型（\f$A, Q, P \in \mathbb{R}^{n \times n},\; B \in \mathbb{R}^{n \times m},\; H \in \mathbb{R}^{p \times n},\; R \in \mathbb{R}^{p \times p}\f$）：
+ * \f[
+ * \begin{aligned}
+ * \mathbf{x}_k &= A \mathbf{x}_{k-1} + B \mathbf{u}_k + \mathbf{w}_k, \qquad \mathbf{w}_k \sim \mathcal{N}(\mathbf{0}, Q) \\
+ * \mathbf{z}_k &= H \mathbf{x}_k + \mathbf{v}_k, \qquad \mathbf{v}_k \sim \mathcal{N}(\mathbf{0}, R)
+ * \end{aligned}
+ * \f]
+ *
+ * 预测与 Joseph 形式更新方程：
+ * \f[
+ * \begin{aligned}
+ * \hat{\mathbf{x}}_k^- &= A \hat{\mathbf{x}}_{k-1} + B \mathbf{u}_k, \qquad
+ * P_k^- = A P_{k-1} A^\top + Q \\
+ * S_k &= H P_k^- H^\top + R, \qquad
+ * K_k = P_k^- H^\top S_k^{-1} \\
+ * \hat{\mathbf{x}}_k &= \hat{\mathbf{x}}_k^- + K_k(\mathbf{z}_k - H \hat{\mathbf{x}}_k^-) \\
+ * P_k &= (I_n - K_k H) P_k^- (I_n - K_k H)^\top + K_k R K_k^\top
+ * \end{aligned}
+ * \f]
  *
  * 每轮调用预测和更新函数前, 需要先更新输入向量Vector_U和测量向量Vector_Z
  *
@@ -130,6 +147,13 @@ void Class_Filter_Kalman<State_Dimension, Input_Dimension, Measurement_Dimension
 
 /**
  * @brief Kalman滤波器预测步骤, 周期与采样周期相同
+ * @details 状态与误差协方差一步外推：
+ * \f[
+ * \begin{aligned}
+ * \hat{\mathbf{x}}_k^- &= A \hat{\mathbf{x}}_{k-1} + B \mathbf{u}_k \\
+ * P_k^- &= A P_{k-1} A^\top + Q
+ * \end{aligned}
+ * \f]
  * @note 预测后 X/P 即为当前估计；缺测时跳过更新，下一次预测继续推进状态与协方差。
  *
  * @tparam State_Dimension 状态维度
@@ -151,6 +175,14 @@ void Class_Filter_Kalman<State_Dimension, Input_Dimension, Measurement_Dimension
 
 /**
  * @brief Kalman滤波器更新步骤, 周期与采样周期相同
+ * @details 计算新息协方差 \f$S_k\f$ 与最优增益 \f$K_k\f$，并采用 Joseph 稳定形式更新后验协方差：
+ * \f[
+ * \begin{aligned}
+ * S_k &= H P_k^- H^\top + R, \qquad K_k = P_k^- H^\top S_k^{-1} \\
+ * \hat{\mathbf{x}}_k &= \hat{\mathbf{x}}_k^- + K_k(\mathbf{z}_k - H \hat{\mathbf{x}}_k^-) \\
+ * P_k &= (I_n - K_k H) P_k^- (I_n - K_k H)^\top + K_k R K_k^\top
+ * \end{aligned}
+ * \f]
  * @note 每周期先预测；仅在本周期有有效测量时更新一次。
  * @note 求逆或计算失败时保留当前 X/P，清零 K，下一周期可继续预测。
  * @return true 测量修正成功；false 求逆失败或计算结果非有限。

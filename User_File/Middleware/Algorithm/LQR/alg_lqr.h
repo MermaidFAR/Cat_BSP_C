@@ -23,6 +23,14 @@ extern "C"
  * 同时更新对应平衡状态。非零平衡输入应由应用层按实际执行器限幅处理。
  * Init 成功后使用。实例由单一调用上下文持有，Set_Now/Set_Ref 接收已校验的状态。
  * 反馈计算异常时返回 false，整组输出回退到限幅内最接近零的值。
+ *
+ * 设状态维度 \f$ n = \mathrm{State\_Dim} \f$、控制维度 \f$ m = \mathrm{Control\_Dim} \f$，
+ * 全状态反馈与逐通道盒限幅控制律为：
+ * \f[
+ * \mathbf{u} = \operatorname{clip}\!\left(\mathbf{K}(\mathbf{x}_{\mathrm{ref}} - \mathbf{x}_{\mathrm{now}}),\; \mathbf{u}_{\min},\; \mathbf{u}_{\max}\right)
+ * \f]
+ * 其中 \f$ \mathbf{K} \in \mathbb{R}^{m \times n} \f$ 按行主序存储，异常时各通道回退为
+ * \f$ u_i = \operatorname{clip}(0, u_{\min,i}, u_{\max,i}) \f$。
  * @see https://github.com/HKUAstar/Balance-Model-2026
  * @see https://github.com/JerryGong0911/RM2024_Reborn_LegWheel_Chassis
  */
@@ -48,6 +56,9 @@ bool LQR_Init(Struct_LQR *self, const float *gain, const float *lower, const flo
 bool LQR_Set_Gain(Struct_LQR *self, const float *gain);
 void LQR_Set_Ref(Struct_LQR *self, const float *reference);
 void LQR_Set_Now(Struct_LQR *self, const float *state);
+/**
+ * @brief 计算全状态反馈控制输出 \f$ u_i = \operatorname{clip}\!\left(\sum_{j=0}^{n-1} K_{ij}(x_{\mathrm{ref},j} - x_{\mathrm{now},j}),\; u_{\min,i},\; u_{\max,i}\right) \f$。
+ */
 bool LQR_TIM_Calculate_PeriodElapsedCallback(Struct_LQR *self);
 const float *LQR_Get_Out(const Struct_LQR *self);
 

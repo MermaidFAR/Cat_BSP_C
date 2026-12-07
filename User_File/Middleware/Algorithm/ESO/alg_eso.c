@@ -47,6 +47,12 @@ float ESO_First_Order_Get_Compensation(const Struct_ESO_First_Order *self)
     return self->Compensation;
 }
 
+/**
+ * @brief 计算一阶离散当前观测器增益（\f$ \delta_o = 1 - e^{-\omega_o \Delta t} \f$）。
+ * \f[
+ * L_1 = \delta_o (2 - \delta_o), \qquad L_2 = \frac{\delta_o^2}{\Delta t}
+ * \f]
+ */
 bool ESO_First_Order_Init(Struct_ESO_First_Order *self, float b0, float omega_o, float d_t)
 {
     float inverse;
@@ -85,6 +91,15 @@ void ESO_First_Order_Reset(Struct_ESO_First_Order *self, float initial_y)
     self->Compensation = 0.0f;
 }
 
+/**
+ * @brief 一阶 ESO 零阶保持预测与当前测量校正更新。
+ * \f[
+ * \begin{aligned}
+ * \hat{y}_k &= z_{1,k-1} + (z_{2,k-1} + b_0 u_{k-1})\Delta t, \qquad e_k = y_k - \hat{y}_k \\
+ * z_{1,k} &= \hat{y}_k + L_1 e_k, \qquad z_{2,k} = z_{2,k-1} + L_2 e_k, \qquad u_{\mathrm{comp},k} = z_{2,k} b_0^{-1}
+ * \end{aligned}
+ * \f]
+ */
 void ESO_First_Order_TIM_Calculate_PeriodElapsedCallback(Struct_ESO_First_Order *self)
 {
     const float predicted = self->Z1 + (self->Z2 + self->B0 * self->Input) * self->D_T;
@@ -131,6 +146,14 @@ float ESO_Second_Order_Get_Compensation(const Struct_ESO_Second_Order *self)
     return self->Compensation;
 }
 
+/**
+ * @brief 计算二阶离散当前观测器增益（\f$ \delta_o = 1 - e^{-\omega_o \Delta t} \f$，\f$ p = 1 - \delta_o \f$）。
+ * \f[
+ * L_1 = \delta_o (1 + p + p^2), \qquad
+ * L_2 = \frac{3}{2}\,\frac{\delta_o^2 (1 + p)}{\Delta t}, \qquad
+ * L_3 = \frac{\delta_o^3}{\Delta t^2}
+ * \f]
+ */
 bool ESO_Second_Order_Init(Struct_ESO_Second_Order *self, float b0, float omega_o, float d_t)
 {
     float inverse;
@@ -184,6 +207,19 @@ void ESO_Second_Order_TIM_Calculate_PeriodElapsedCallback(Struct_ESO_Second_Orde
     (void) ESO_Second_Order_Update(self, self->Now, self->Input);
 }
 
+/**
+ * @brief 二阶 ESO 零阶保持预测与当前测量校正更新。
+ * \f[
+ * \begin{aligned}
+ * \Delta v_k &= (z_{3,k-1} + b_0 u_{k-1})\Delta t \\
+ * \hat{y}_k &= z_{1,k-1} + \Delta t\left(z_{2,k-1} + \frac{1}{2}\Delta v_k\right), \qquad e_k = y_k - \hat{y}_k \\
+ * z_{1,k} &= \hat{y}_k + L_1 e_k, \qquad
+ * z_{2,k} = z_{2,k-1} + \Delta v_k + L_2 e_k, \qquad
+ * z_{3,k} = z_{3,k-1} + L_3 e_k, \qquad
+ * u_{\mathrm{comp},k} = z_{3,k} b_0^{-1}
+ * \end{aligned}
+ * \f]
+ */
 bool ESO_Second_Order_Update(Struct_ESO_Second_Order *self, float measurement, float applied_input)
 {
     // 对区间 [k-1, k] 做零阶保持预测，再用当前测量校正。

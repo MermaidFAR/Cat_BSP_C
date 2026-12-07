@@ -206,6 +206,44 @@ float PID_Get_Error(const Struct_PID *self)
 /**
  * @brief PID调整值, 计算周期与D_T相同
  *
+ * @details 令 \f$ e_{\mathrm{raw},k} = r_k - y_k \f$，经连续死区得有效误差 \f$ e_k \f$ 与阈值幅值 \f$ a_k \f$：
+ * \f[
+ * e_k =
+ * \begin{cases}
+ * 0, & |e_{\mathrm{raw},k}| \le d_z \\
+ * e_{\mathrm{raw},k} - \operatorname{sgn}(e_{\mathrm{raw},k})\, d_z, & |e_{\mathrm{raw},k}| > d_z
+ * \end{cases}, \qquad
+ * a_k =
+ * \begin{cases}
+ * 0, & |e_{\mathrm{raw},k}| \le d_z \\
+ * |e_{\mathrm{raw},k}|, & |e_{\mathrm{raw},k}| > d_z
+ * \end{cases}
+ * \f]
+ * 变速积分系数（\f$ A = B = 0 \f$ 时恒取 \f$ \gamma_k = 1 \f$）：
+ * \f[
+ * \gamma_k =
+ * \begin{cases}
+ * 1, & a_k \le A \\
+ * \dfrac{B - a_k}{B - A}, & A < a_k < B \\
+ * 0, & a_k \ge B
+ * \end{cases}
+ * \f]
+ * 积分分离（\f$ K_I = 0 \f$ 或 \f$ \theta_{\mathrm{sep}} \neq 0 \land a_k \ge \theta_{\mathrm{sep}} \f$ 时 \f$ I_k = 0 \f$）与抗饱和（\f$ I_{\mathrm{out,max}} \neq 0 \f$ 时限幅）：
+ * \f[
+ * I_k = \operatorname{clip}\!\left(I_{k-1} + \gamma_k \Delta t\, e_k,\; -\left|\frac{I_{\mathrm{out,max}}}{K_I}\right|,\; \left|\frac{I_{\mathrm{out,max}}}{K_I}\right|\right), \qquad u_{I,k} = K_I I_k
+ * \f]
+ * 微分项（\f$ \Delta d_k = e_k - e_{k-1} \f$，微分先行时 \f$ \Delta d_k = y_{k-1} - y_k \f$）与总输出：
+ * \f[
+ * \begin{aligned}
+ * u_{D,k} &=
+ * \begin{cases}
+ * K_D\,\mathcal{F}_{\mathrm{IIR}}\!\left(\dfrac{\Delta d_k}{\Delta t}\right), & f_{c,D} > 0 \\
+ * \dfrac{K_D\,\Delta d_k}{\Delta t}, & f_{c,D} = 0
+ * \end{cases} \\
+ * u_k &= K_P e_k + u_{I,k} + u_{D,k} + K_F (r_k - r_{k-1})
+ * \end{aligned}
+ * \f]
+ * 当 \f$ u_{\max} \neq 0 \f$ 时对总输出施加对称限幅 \f$ u_k \leftarrow \operatorname{clip}(u_k, -u_{\max}, u_{\max}) \f$。
  */
 void PID_TIM_Calculate_PeriodElapsedCallback(Struct_PID *self)
 {

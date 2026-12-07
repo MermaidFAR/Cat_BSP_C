@@ -198,6 +198,17 @@ void Filter_VQF_Reset(Struct_Filter_VQF *self)
 
 /**
  * @brief 更新陀螺仪数据
+ * @details 当启用静止零偏估计时，先经时间常数 \f$\tau_{\mathrm{rest}}\f$ 的二阶低通得到 \f$\bar{\boldsymbol{\omega}}_k\f$，
+ * 计算高频偏差平方 \f$d_{\omega,k}^2 = \lVert \boldsymbol{\omega}_{\mathrm{raw},k} - \bar{\boldsymbol{\omega}}_k \rVert_2^2\f$，
+ * 若 \f$d_{\omega,k}^2 \ge \theta_{\omega,\mathrm{th}}^2\f$ 或 \f$\max_i \lvert \bar{\omega}_{k,i} \rvert > b_{\mathrm{clip}}\f$ 则清零静止计时。
+ * 随后扣除零偏 \f$\boldsymbol{\omega}_k = \boldsymbol{\omega}_{\mathrm{raw},k} - \hat{\mathbf{b}}_{k-1}\f$，
+ * 当 \f$\lVert \boldsymbol{\omega}_k \rVert > 10^{-9}\f$ 时以 \f$\theta_k = \lVert \boldsymbol{\omega}_k \rVert \Delta t_g\f$ 执行精确指数映射积分：
+ * \f[
+ * \begin{aligned}
+ * \Delta q_g &= \left(\cos\frac{\theta_k}{2},\; \frac{\sin(\theta_k / 2)}{\lVert \boldsymbol{\omega}_k \rVert}\boldsymbol{\omega}_k\right) \\
+ * q_{g,k} &= \frac{q_{g,k-1} \otimes \Delta q_g}{\lVert q_{g,k-1} \otimes \Delta q_g \rVert}
+ * \end{aligned}
+ * \f]
  *
  * @param gyro 固定误差校正后的角速度, 单位rad/s
  */
@@ -261,6 +272,24 @@ void Filter_VQF_Update_Gyro(Struct_Filter_VQF *self, Struct_Vec3_f32 gyro)
 
 /**
  * @brief 更新加速度计数据
+ * @details 1. 静止检测：计算 \f$d_{a,k}^2 = \lVert \mathbf{a}_k - \bar{\mathbf{a}}_k \rVert_2^2\f$，
+ * 低于门限 \f$a_{\mathrm{th}}^2\f$ 时累计 \f$t_{\mathrm{rest}} \leftarrow t_{\mathrm{rest}} + \Delta t_a\f$，
+ * 达到 \f$T_{\mathrm{rest,min}}\f$ 即判定静止。
+ *
+ * 2. 惯性系低通与最短弧倾角校正：
+ * \f[
+ * \begin{aligned}
+ * \bar{\mathbf{a}}_{I,k} &= \mathrm{LPF}_{\tau_a}\bigl(R(q_g)\mathbf{a}_k\bigr), \qquad
+ * \hat{\mathbf{a}}_{E,k} = \frac{R(q_a)\bar{\mathbf{a}}_{I,k}}{\lVert R(q_a)\bar{\mathbf{a}}_{I,k} \rVert_2} \\
+ * q_w &= \sqrt{\mathrm{clip}\!\left(\frac{a_{E,z} + 1}{2},\, 0,\, 1\right)} \\
+ * \Delta q_a &= \begin{cases}
+ * \left(q_w,\; \dfrac{a_{E,y}}{2 q_w},\; -\dfrac{a_{E,x}}{2 q_w},\; 0\right), & q_w > 10^{-6} \\[8pt]
+ * (0,\; 1,\; 0,\; 0), & q_w \le 10^{-6}
+ * \end{cases} \\
+ * q_{a,k} &= \frac{\Delta q_a \otimes q_{a,k-1}}{\lVert \Delta q_a \otimes q_{a,k-1} \rVert}, \qquad
+ * \omega_{\mathrm{corr},k} = \frac{\arccos\bigl(\mathrm{clip}(a_{E,z}, -1, 1)\bigr)}{\Delta t_a}
+ * \end{aligned}
+ * \f]
  *
  * @param accel 加速度, 单位m/s^2
  */
@@ -423,6 +452,11 @@ void Filter_VQF_Set_Bias_Estimation_Enable(Struct_Filter_VQF *self, bool motion_
 
 /**
  * @brief 获取陀螺仪零偏标准差上界
+ * @details 以 \f$P_b\f$ 的无穷范数 \f$\lVert P_b \rVert_\infty = \max_{i \in \{0,1,2\}} \sum_{j=0}^{2} \lvert (P_b)_{ij} \rvert\f$
+ * 作为最大特征值上界，并从 \f$0.01\,^\circ/\mathrm{s}\f$ 换算回 \f$\mathrm{rad/s}\f$：
+ * \f[
+ * \sigma_b = \frac{\pi}{18000}\sqrt{\mathrm{clip}\!\left(\lVert P_b \rVert_\infty,\, 0,\, P_0\right)}
+ * \f]
  *
  * @return float 标准差, 单位rad/s
  */
@@ -446,6 +480,18 @@ float Filter_VQF_Get_Bias_Sigma(const Struct_Filter_VQF *self)
 
 /**
  * @brief 计算VQF固定系数
+ * @details 零偏卡尔曼滤波器内部方差以 \f$(0.01\,^\circ/\mathrm{s})^2\f$ 为缩放单位：
+ * \f[
+ * \begin{aligned}
+ * P_0 &= (100\,\sigma_{\mathrm{init}})^2, \qquad
+ * \sigma_w^2 = \frac{100\,\Delta t_a}{T_{\mathrm{forget}}} \\
+ * v_m &= (100\,\sigma_{\mathrm{motion}})^2, \qquad
+ * R_m = \frac{v_m^2}{\sigma_w^2} + v_m, \qquad
+ * R_v = \frac{R_m}{\max(f_v,\, 10^{-10})} \\
+ * v_r &= (100\,\sigma_{\mathrm{rest}})^2, \qquad
+ * R_r = \frac{v_r^2}{\sigma_w^2} + v_r
+ * \end{aligned}
+ * \f]
  */
 static void Calculate_Coefficient(Struct_Filter_VQF *self)
 {
@@ -481,6 +527,25 @@ static void Calculate_Coefficient(Struct_Filter_VQF *self)
 
 /**
  * @brief 更新陀螺仪零偏估计
+ * @details 令 \f$R_{6\mathrm{D}} = R(q_{6\mathrm{D}})\f$，经时间常数 \f$\tau_a\f$ 的二阶低通得到
+ * \f$\bar{R} = \mathrm{LPF}_{\tau_a}(R_{6\mathrm{D}})\f$ 与
+ * \f$\bar{\mathbf{b}}_{E,xy} = \mathrm{LPF}_{\tau_a}\!\bigl((R_{6\mathrm{D}}\hat{\mathbf{b}})_{x,y}\bigr)\f$。
+ * 观测模型按运行模式分支：
+ * \f[
+ * (H,\, \mathbf{e},\, R) = \begin{cases}
+ * \Bigl(I_3,\; \bar{\boldsymbol{\omega}}_k - \hat{\mathbf{b}},\; \mathrm{diag}(R_r, R_r, R_r)\Bigr), & \mathrm{Rest} \\[10pt]
+ * \left(\bar{R},\; \begin{bmatrix} -\dfrac{a_{E,y}}{\Delta t_a} + \bar{b}_{E,x} \\ \dfrac{a_{E,x}}{\Delta t_a} + \bar{b}_{E,y} \\ 0 \end{bmatrix} - \bar{R}\hat{\mathbf{b}},\; \mathrm{diag}(R_m, R_m, R_v)\right), & \mathrm{Motion}
+ * \end{cases}
+ * \f]
+ * 对满足 \f$(P_b)_{ii} < P_0\f$ 的对角元累加过程噪声 \f$\sigma_w^2\f$ 后，执行限幅创新卡尔曼更新：
+ * \f[
+ * \begin{aligned}
+ * \tilde{\mathbf{e}} &= \mathrm{clip}(\mathbf{e}, -b_{\mathrm{clip}}, b_{\mathrm{clip}}) \\
+ * K &= P_b H^\top (H P_b H^\top + R)^{-1} \\
+ * \hat{\mathbf{b}} &\leftarrow \mathrm{clip}\bigl(\hat{\mathbf{b}} + K\tilde{\mathbf{e}}, -b_{\mathrm{clip}}, b_{\mathrm{clip}}\bigr) \\
+ * P_b &\leftarrow P_b - K H P_b
+ * \end{aligned}
+ * \f]
  *
  * @param accel_earth 归一化后的地理系加速度
  */
@@ -649,6 +714,17 @@ static Struct_Quaternion_f32 Normalize_Quaternion(
 
 /**
  * @brief 计算二阶Butterworth低通滤波器系数
+ * @details 当 \f$\tau < 0.5\Delta t\f$ 时置为旁路（\f$b_0=1,\; b_1=b_2=a_1=a_2=0\f$）；
+ * 否则按双线性变换预畸变设计二阶 Butterworth 传递函数
+ * \f$H(z) = \frac{b_0 + b_1 z^{-1} + b_2 z^{-2}}{1 + a_1 z^{-1} + a_2 z^{-2}}\f$
+ * （数组中 \f$a[0] = a_1,\; a[1] = a_2\f$）：
+ * \f[
+ * \begin{aligned}
+ * f_c &= \frac{\sqrt{2}}{2\pi\tau}, \qquad K = \tan(\pi f_c \Delta t), \qquad D = K^2 + \sqrt{2} K + 1 \\
+ * b_0 &= \frac{K^2}{D}, \qquad b_1 = 2 b_0, \qquad b_2 = b_0 \\
+ * a_1 &= \frac{2(K^2 - 1)}{D}, \qquad a_2 = \frac{1 - \sqrt{2} K + K^2}{D}
+ * \end{aligned}
+ * \f]
  */
 static void Calculate_Filter_Coefficient(float tau,
                                          float d_t,
@@ -696,6 +772,16 @@ static void Reset_Filter_State(uint32_t length,
 
 /**
  * @brief 对向量各分量执行VQF二阶低通
+ * @details 启动阶段（累计采样时间 \f$k\Delta t < \tau\f$）输出算术滑动均值 \f$y_k = \frac{1}{k}\sum_{j=1}^{k} u_j\f$；
+ * 达到 \f$k\Delta t \ge \tau\f$ 时以稳态初值 \f$s_0 = y_k(1 - b_0)\f$、\f$s_1 = y_k(b_2 - a_2)\f$
+ * 初始化转置直接 II 型（DF-II Transposed）状态，此后按如下差分方程递推（\f$a[0]=a_1,\; a[1]=a_2\f$）：
+ * \f[
+ * \begin{aligned}
+ * y_k &= b_0 u_k + s_{0,k-1} \\
+ * s_{0,k} &= b_1 u_k - a_1 y_k + s_{1,k-1} \\
+ * s_{1,k} &= b_2 u_k - a_2 y_k
+ * \end{aligned}
+ * \f]
  */
 static void Filter_Vector(const float input[],
                           uint32_t length,
@@ -750,6 +836,11 @@ static void Filter_Vector(const float input[],
 
 /**
  * @brief 计算三阶方阵的逆矩阵
+ * @details 在双精度下通过伴随矩阵 \f$\mathrm{adj}(M)\f$ 与行列式 \f$\det(M)\f$ 求逆
+ * （当 \f$\lvert \det(M) \rvert \le 10^{-12}\f$ 时判定奇异并返回 false）：
+ * \f[
+ * M^{-1} = \frac{1}{\det(M)}\mathrm{adj}(M)
+ * \f]
  */
 static bool Inverse_Matrix_3x3(
     Struct_Mat3_f32 input,

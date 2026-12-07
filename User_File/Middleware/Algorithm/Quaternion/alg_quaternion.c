@@ -44,6 +44,18 @@ Struct_Quaternion_f32 Quaternion_Scale(Struct_Quaternion_f32 q, float scale)
     return q;
 }
 
+/**
+ * @brief 计算 Hamilton 四元数乘积 \f$ \mathbf{p} \otimes \mathbf{q} \f$。
+ * \f[
+ * \mathbf{p} \otimes \mathbf{q} =
+ * \begin{bmatrix}
+ * p_0 q_0 - p_1 q_1 - p_2 q_2 - p_3 q_3 \\
+ * p_0 q_1 + p_1 q_0 + p_2 q_3 - p_3 q_2 \\
+ * p_0 q_2 - p_1 q_3 + p_2 q_0 + p_3 q_1 \\
+ * p_0 q_3 + p_1 q_2 - p_2 q_1 + p_3 q_0
+ * \end{bmatrix}
+ * \f]
+ */
 Struct_Quaternion_f32 Quaternion_Mul(Struct_Quaternion_f32 a, Struct_Quaternion_f32 b)
 {
     const float *p = a.Data;
@@ -74,6 +86,9 @@ Struct_Quaternion_f32 Quaternion_Conjugate(Struct_Quaternion_f32 q)
     return Quaternion_Create(q.Data[0], -q.Data[1], -q.Data[2], -q.Data[3]);
 }
 
+/**
+ * @brief 计算四元数逆 \f$ \mathbf{q}^{-1} = \dfrac{\mathbf{q}^*}{\|\mathbf{q}\|^2} \f$（\f$ \|\mathbf{q}\|^2 = 0 \f$ 时返回全 NaN）。
+ */
 Struct_Quaternion_f32 Quaternion_Inverse(Struct_Quaternion_f32 q)
 {
     float squared = norm_squared(q);
@@ -84,6 +99,9 @@ Struct_Quaternion_f32 Quaternion_Inverse(Struct_Quaternion_f32 q)
     return Quaternion_Scale(Quaternion_Conjugate(q), 1.0f / squared);
 }
 
+/**
+ * @brief 计算四元数右除 \f$ \mathbf{a} \otimes \mathbf{b}^{-1} = \dfrac{\mathbf{a} \otimes \mathbf{b}^*}{\|\mathbf{b}\|^2} \f$（\f$ \|\mathbf{b}\|^2 = 0 \f$ 时返回全 NaN）。
+ */
 Struct_Quaternion_f32 Quaternion_Div(Struct_Quaternion_f32 a, Struct_Quaternion_f32 b)
 {
     float squared = norm_squared(b);
@@ -184,6 +202,16 @@ Struct_Quaternion_f32 Quaternion_From_Vector(Struct_Vec3_f32 Vector)
 
 /**
  * @brief 根据 Z-Y-X 欧拉角（偏航、俯仰、横滚，单位弧度）获取四元数
+ * @details 令 \f$ c_\alpha = \cos(\alpha / 2),\; s_\alpha = \sin(\alpha / 2) \f$（\f$ \alpha \in \{\psi, \theta, \phi\} \f$）：
+ * \f[
+ * \mathbf{q} =
+ * \begin{bmatrix}
+ * c_\psi c_\theta c_\phi + s_\psi s_\theta s_\phi \\
+ * c_\psi c_\theta s_\phi - s_\psi s_\theta c_\phi \\
+ * c_\psi s_\theta c_\phi + s_\psi c_\theta s_\phi \\
+ * s_\psi c_\theta c_\phi - c_\psi s_\theta s_\phi
+ * \end{bmatrix}
+ * \f]
  */
 Struct_Quaternion_f32 Quaternion_From_Euler(Struct_Vec3_f32 euler_angle)
 {
@@ -202,6 +230,19 @@ Struct_Quaternion_f32 Quaternion_From_Euler(Struct_Vec3_f32 euler_angle)
 
 /**
  * @brief 根据旋转矩阵获取四元数
+ * @details 按迹 \f$ \operatorname{tr}(\mathbf{R}) \f$ 与对角元 \f$ R_{00}, R_{11}, R_{22} \f$ 的最大主元分支计算：
+ * \f[
+ * \begin{cases}
+ * s = 2\sqrt{1 + R_{00} + R_{11} + R_{22}},\;
+ * \mathbf{q} = \left(\dfrac{s}{4},\; \dfrac{R_{21} - R_{12}}{s},\; \dfrac{R_{02} - R_{20}}{s},\; \dfrac{R_{10} - R_{01}}{s}\right), & \operatorname{tr}(\mathbf{R}) > 0 \\
+ * s = 2\sqrt{1 + R_{00} - R_{11} - R_{22}},\;
+ * \mathbf{q} = \left(\dfrac{R_{21} - R_{12}}{s},\; \dfrac{s}{4},\; \dfrac{R_{01} + R_{10}}{s},\; \dfrac{R_{02} + R_{20}}{s}\right), & R_{00} \ge R_{11}, R_{22} \\
+ * s = 2\sqrt{1 + R_{11} - R_{00} - R_{22}},\;
+ * \mathbf{q} = \left(\dfrac{R_{02} - R_{20}}{s},\; \dfrac{R_{01} + R_{10}}{s},\; \dfrac{s}{4},\; \dfrac{R_{12} + R_{21}}{s}\right), & R_{11} \ge R_{00}, R_{22} \\
+ * s = 2\sqrt{1 + R_{22} - R_{00} - R_{11}},\;
+ * \mathbf{q} = \left(\dfrac{R_{10} - R_{01}}{s},\; \dfrac{R_{02} + R_{20}}{s},\; \dfrac{R_{12} + R_{21}}{s},\; \dfrac{s}{4}\right), & \text{otherwise}
+ * \end{cases}
+ * \f]
  *
  * @param Rotation_Matrix 3x3旋转矩阵
  * @return Struct_Quaternion_f32 四元数
@@ -289,7 +330,7 @@ Struct_Quaternion_f32 Quaternion_From_Rotation_Matrix(Struct_Mat3_f32 Rotation_M
 }
 
 /**
- * @brief 根据旋转轴与旋转角度获取四元数
+ * @brief 根据旋转轴与旋转角度获取四元数：\f$ \mathbf{q} = \left(\cos\dfrac{\theta}{2},\; \hat{\mathbf{u}}\sin\dfrac{\theta}{2}\right) \f$
  *
  * @param Axis 旋转轴, 单位向量
  * @param Angle 旋转角度, 单位弧度
@@ -308,6 +349,17 @@ Struct_Quaternion_f32 Quaternion_From_Axis_Angle(Struct_Vec3_f32 Axis, float Ang
     return (result);
 }
 
+/**
+ * @brief 将四元数转换为 Z-Y-X 欧拉角 \f$ (\psi, \theta, \phi) \f$（内部先单位化，\f$ \|\mathbf{q}\|^2 \le \varepsilon \f$ 时返回零向量）。
+ * @details 令 \f$ s_\theta = 2(q_0 q_2 - q_3 q_1) \f$：
+ * \f[
+ * (\psi, \theta, \phi) =
+ * \begin{cases}
+ * \left(\operatorname{atan2}\!\left(2(q_0 q_3 - q_1 q_2),\; 1 - 2(q_1^2 + q_3^2)\right),\; \operatorname{sgn}(s_\theta)\dfrac{\pi}{2},\; 0\right), & |s_\theta| \ge 1 - 10^{-6} \\
+ * \left(\operatorname{atan2}\!\left(2(q_0 q_3 + q_1 q_2),\; 1 - 2(q_2^2 + q_3^2)\right),\; \arcsin(s_\theta),\; \operatorname{atan2}\!\left(2(q_0 q_1 + q_2 q_3),\; 1 - 2(q_1^2 + q_2^2)\right)\right), & |s_\theta| < 1 - 10^{-6}
+ * \end{cases}
+ * \f]
+ */
 Struct_Vec3_f32 Quaternion_To_Euler(Struct_Quaternion_f32 q)
 {
     Struct_Vec3_f32 result = {{0}};
@@ -337,6 +389,13 @@ Struct_Vec3_f32 Quaternion_To_Euler(Struct_Quaternion_f32 q)
     return (result);
 }
 
+/**
+ * @brief 将四元数转换为轴角表示 \f$ (\hat{\mathbf{u}}, \theta) \f$（先规范至 \f$ q_0 \ge 0 \f$，且当 \f$ q_1 < 0 \f$ 时同步翻转轴与角符号）。
+ * \f[
+ * \theta = 2\arccos(\operatorname{clip}(q_0, -1, 1)), \qquad
+ * \hat{\mathbf{u}} = \frac{(q_1, q_2, q_3)}{\sqrt{\max(0, 1 - q_0^2)}}
+ * \f]
+ */
 Struct_Vec4_f32 Quaternion_To_Axis_Angle(Struct_Quaternion_f32 q)
 {
     Struct_Vec4_f32 result = {{0}};
@@ -374,6 +433,17 @@ Struct_Vec4_f32 Quaternion_To_Axis_Angle(Struct_Quaternion_f32 q)
     return (result);
 }
 
+/**
+ * @brief 将四元数转换为 \f$ 3 \times 3 \f$ 旋转矩阵（\f$ \|\mathbf{q}\|^2 \le \varepsilon \f$ 时返回 \f$ \mathbf{I}_3 \f$）。
+ * \f[
+ * \mathbf{R}(\hat{\mathbf{q}}) =
+ * \begin{bmatrix}
+ * 1 - 2(q_2^2 + q_3^2) & 2(q_1 q_2 - q_0 q_3) & 2(q_1 q_3 + q_0 q_2) \\
+ * 2(q_1 q_2 + q_0 q_3) & 1 - 2(q_1^2 + q_3^2) & 2(q_2 q_3 - q_0 q_1) \\
+ * 2(q_1 q_3 - q_0 q_2) & 2(q_2 q_3 + q_0 q_1) & 1 - 2(q_1^2 + q_2^2)
+ * \end{bmatrix}
+ * \f]
+ */
 Struct_Mat3_f32 Quaternion_To_Rotation_Matrix(Struct_Quaternion_f32 q)
 {
     Struct_Mat3_f32 result = {{0}};
@@ -408,6 +478,9 @@ Struct_Mat3_f32 Quaternion_To_Rotation_Matrix(Struct_Quaternion_f32 q)
     return (result);
 }
 
+/**
+ * @brief 生成四元数左乘矩阵 \f$ \mathbf{L}(\mathbf{q}) \f$，满足 \f$ \mathbf{L}(\mathbf{q})\mathbf{p} = \mathbf{q} \otimes \mathbf{p} \f$。
+ */
 Struct_Mat4_f32 Quaternion_To_Self_Matrix(Struct_Quaternion_f32 q)
 {
     Struct_Mat4_f32 result = {{0}};
@@ -435,6 +508,16 @@ Struct_Vec3_f32 Quaternion_Rotate_Vector(Struct_Quaternion_f32 q, Struct_Vec3_f3
     return Mat3_Mul_Vector(Quaternion_To_Rotation_Matrix(q), vector);
 }
 
+/**
+ * @brief 球面线性插值（最短弧），令 \f$ c = \hat{\mathbf{a}} \cdot \hat{\mathbf{b}} \ge 0 \f$、\f$ \Omega = \arccos(c) \f$。
+ * \f[
+ * \operatorname{slerp}(\hat{\mathbf{a}}, \hat{\mathbf{b}}, t) =
+ * \begin{cases}
+ * \dfrac{\hat{\mathbf{a}} + t(\hat{\mathbf{b}} - \hat{\mathbf{a}})}{\|\hat{\mathbf{a}} + t(\hat{\mathbf{b}} - \hat{\mathbf{a}})\|} , & c \ge 0.9995 \\
+ * \dfrac{\sin\!\left((1 - t)\Omega\right)\hat{\mathbf{a}} + \sin(t\Omega)\hat{\mathbf{b}}}{\sin\Omega}, & c < 0.9995
+ * \end{cases}
+ * \f]
+ */
 Struct_Quaternion_f32 Quaternion_Slerp(Struct_Quaternion_f32 a, Struct_Quaternion_f32 b, float t)
 {
     a = Quaternion_Normalize(a);

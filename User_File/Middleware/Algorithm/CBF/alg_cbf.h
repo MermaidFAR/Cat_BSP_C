@@ -34,6 +34,25 @@ typedef enum Enum_CBF_Scalar_Mode
  * 先核对模型增益方向和硬限幅，再从较小的正 alpha 开始调节接近边界的速度。
  * 二阶在连续模型下还要求初始状态满足两个高阶屏障的速度条件；控制周期、模型误差
  * 和可用制动能力都会影响安全裕量。约束无交集时输出最大可用纠偏量并返回 false。
+ *
+ * 状态安全集 \f$ x \in [x_{\min}, x_{\max}] \f$ 对应下界屏障 \f$ h_{\mathrm{low}} = x - x_{\min} \ge 0 \f$
+ * 与上界屏障 \f$ h_{\mathrm{high}} = x_{\max} - x \ge 0 \f$：
+ * - 一阶屏障条件：\f$ \dot{h} + \alpha h \ge 0 \f$（记 \f$ r = 0,\; s = \alpha,\; v = 0 \f$）；
+ * - 二阶高阶屏障条件：\f$ \ddot{h} + (\alpha_1 + \alpha_2)\dot{h} + \alpha_1 \alpha_2 h \ge 0 \f$（记 \f$ r = \alpha_1 + \alpha_2,\; s = \alpha_1 \alpha_2 \f$）。
+ *
+ * 统一写成控制输入约束（\f$ b_0 \neq 0 \f$）并做解析投影：
+ * \f[
+ * \begin{aligned}
+ * u_1 &= \frac{s(x_{\min} - x) - r v - f_0}{b_0}, \qquad
+ * u_2 = \frac{s(x_{\max} - x) - r v - f_0}{b_0} \\
+ * [u_{\mathrm{safe,min}}, u_{\mathrm{safe,max}}] &=
+ * \begin{cases}
+ * [u_1, u_2], & b_0 > 0 \\
+ * [u_2, u_1], & b_0 < 0
+ * \end{cases} \\
+ * u &= \operatorname{clip}\!\left(u_{\mathrm{nom}},\; \max(u_{\mathrm{safe,min}}, u_{\min}),\; \min(u_{\mathrm{safe,max}}, u_{\max})\right)
+ * \end{aligned}
+ * \f]
  */
 typedef struct Struct_CBF_Scalar
 {
@@ -66,6 +85,20 @@ typedef struct Struct_CBF_Constraint
  * Newton 步修正活动约束，尤其适合输入已贴住限幅的情形。硬输入盒始终生效。
  * CBF_QP_Solve 返回 true 表示得到有限的盒内输出；用 CBF_QP_Is_Converged 判断求解精度。
  * 软约束即使收敛也可能有违例；安全裕量由应用层决定。
+ *
+ * 原问题（设 \f$ w = \mathrm{slack\_weight} > 0 \f$，共 \f$ m \f$ 条线性约束）：
+ * \f[
+ * \begin{aligned}
+ * \min_{\mathbf{u},\; \boldsymbol{\delta}} \quad & \frac{1}{2}\|\mathbf{u} - \mathbf{u}_{\mathrm{nom}}\|_2^2 + \frac{w}{2}\|\boldsymbol{\delta}\|_2^2 \\
+ * \text{s.t.} \quad & \mathbf{a}_i^\top \mathbf{u} + \delta_i \ge b_i, \quad \delta_i \ge 0, \quad i = 1, \dots, m \\
+ * & \mathbf{u}_{\min} \le \mathbf{u} \le \mathbf{u}_{\max}
+ * \end{aligned}
+ * \f]
+ * 对偶变量 \f$ \boldsymbol{\lambda} \ge \mathbf{0} \f$ 对应的原变量恢复与对偶残差为：
+ * \f[
+ * \mathbf{u}(\boldsymbol{\lambda}) = \operatorname{clip}\!\left(\mathbf{u}_{\mathrm{nom}} + \mathbf{A}^\top \boldsymbol{\lambda},\; \mathbf{u}_{\min},\; \mathbf{u}_{\max}\right), \qquad
+ * \boldsymbol{\delta}(\boldsymbol{\lambda}) = w^{-1}\boldsymbol{\lambda}
+ * \f]
  */
 typedef struct Struct_CBF_QP
 {
@@ -98,7 +131,13 @@ bool CBF_Scalar_Init_Second_Order(Struct_CBF_Scalar *self, float x_min, float x_
                                   float b0, float u_min, float u_max);
 bool CBF_Scalar_Set_State_Bounds(Struct_CBF_Scalar *self, float x_min, float x_max);
 bool CBF_Scalar_Set_Input_Bounds(Struct_CBF_Scalar *self, float u_min, float u_max);
+/**
+ * @brief 执行一阶标量 CBF 投影，满足 \f$ \alpha(x_{\min} - x) - f_0 \le b_0 u \le \alpha(x_{\max} - x) - f_0 \f$ 与 \f$ u \in [u_{\min}, u_{\max}] \f$。
+ */
 bool CBF_Scalar_Filter_First_Order(Struct_CBF_Scalar *self, float u_nom, float x, float drift_f0);
+/**
+ * @brief 执行二阶标量高阶 CBF 投影，满足 \f$ \alpha_1 \alpha_2 (x_{\min} - x) - (\alpha_1 + \alpha_2)v - f_0 \le b_0 u \le \alpha_1 \alpha_2 (x_{\max} - x) - (\alpha_1 + \alpha_2)v - f_0 \f$ 与 \f$ u \in [u_{\min}, u_{\max}] \f$。
+ */
 bool CBF_Scalar_Filter_Second_Order(Struct_CBF_Scalar *self, float u_nom, float x, float v, float drift_f0);
 float CBF_Scalar_Get_Out(const Struct_CBF_Scalar *self);
 bool CBF_Scalar_Is_Active(const Struct_CBF_Scalar *self);
@@ -106,7 +145,13 @@ bool CBF_Scalar_Is_Initialized(const Struct_CBF_Scalar *self);
 bool CBF_QP_Init(Struct_CBF_QP *self, uint8_t control_dim, uint8_t max_constraints, const float *u_min, const float *u_max, float slack_weight,
                  uint32_t max_iterations, float tolerance);
 void CBF_QP_Clear_Constraints(Struct_CBF_QP *self);
+/**
+ * @brief 追加一条软线性屏障约束 \f$ \mathbf{a}^\top \mathbf{u} + \delta_i \ge b \f$（\f$ \delta_i \ge 0 \f$）。
+ */
 bool CBF_QP_Add_Constraint(Struct_CBF_QP *self, const float *a, float b);
+/**
+ * @brief 求解当前约束集下的软松弛 CBF-QP，返回投影在 \f$ [\mathbf{u}_{\min}, \mathbf{u}_{\max}] \f$ 内的安全控制量。
+ */
 bool CBF_QP_Solve(Struct_CBF_QP *self, const float *u_nom);
 const float *CBF_QP_Get_Out(const Struct_CBF_QP *self);
 bool CBF_QP_Is_Active(const Struct_CBF_QP *self);

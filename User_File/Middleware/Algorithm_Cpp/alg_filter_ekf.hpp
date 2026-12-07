@@ -23,11 +23,30 @@
 
 /**
  * @brief Reusable, 扩展Kalman滤波器算法
+ * @details 设状态维度 \f$n = \mathrm{State\_Dimension}\f$、输入/过程噪声维度 \f$m = \mathrm{Input\_Dimension}\f$、
+ * 测量维度 \f$p = \mathrm{Measurement\_Dimension}\f$。
  *
- * 系统模型
- * x_k = f(x_{k-1}, u_k, w_k)
- * z_k = h(x_k, v_k)
- * 其中, w_k ~ N(0, Q), v_k ~ N(0, R)
+ * 系统模型（\f$\mathbf{x}_k \in \mathbb{R}^n,\; \mathbf{u}_k, \mathbf{w}_k \in \mathbb{R}^m,\; \mathbf{z}_k, \mathbf{v}_k \in \mathbb{R}^p\f$）：
+ * \f[
+ * \begin{aligned}
+ * \mathbf{x}_k &= f(\mathbf{x}_{k-1}, \mathbf{u}_k, \mathbf{w}_k), \qquad \mathbf{w}_k \sim \mathcal{N}(\mathbf{0}, Q),\; Q \in \mathbb{R}^{m \times m} \\
+ * \mathbf{z}_k &= h(\mathbf{x}_k, \mathbf{v}_k), \qquad \mathbf{v}_k \sim \mathcal{N}(\mathbf{0}, R),\; R \in \mathbb{R}^{p \times p}
+ * \end{aligned}
+ * \f]
+ *
+ * 预测与 Joseph 形式更新方程：
+ * \f[
+ * \begin{aligned}
+ * \hat{\mathbf{x}}_k^- &= f(\hat{\mathbf{x}}_{k-1}, \mathbf{u}_k, \Delta t), \qquad
+ * P_k^- = F_x P_{k-1} F_x^\top + F_w Q F_w^\top \\
+ * \tilde{R}_k &= H_v R H_v^\top, \qquad
+ * S_k = H_x P_k^- H_x^\top + \tilde{R}_k, \qquad
+ * K_k = P_k^- H_x^\top S_k^{-1} \\
+ * \hat{\mathbf{x}}_k &= \hat{\mathbf{x}}_k^- + K_k\bigl(\mathbf{z}_k - h(\hat{\mathbf{x}}_k^-, \Delta t)\bigr) \\
+ * P_k &= (I_n - K_k H_x) P_k^- (I_n - K_k H_x)^\top + K_k \tilde{R}_k K_k^\top
+ * \end{aligned}
+ * \f]
+ * 其中 \f$F_x \in \mathbb{R}^{n \times n},\; F_w \in \mathbb{R}^{n \times m},\; H_x \in \mathbb{R}^{p \times n},\; H_v \in \mathbb{R}^{p \times p}\f$。
  *
  * 每轮调用预测和更新函数前, 需要先更新输入向量Vector_U和测量向量Vector_Z
  *
@@ -196,6 +215,16 @@ void Class_Filter_EKF<State_Dimension, Input_Dimension, Measurement_Dimension>::
 
 /**
  * @brief 扩展Kalman滤波器预测步骤, 周期与采样周期相同
+ * @details 在 \f$(\hat{\mathbf{x}}_{k-1}, \mathbf{u}_k, \Delta t)\f$ 处求雅可比矩阵
+ * \f$F_x = \frac{\partial f}{\partial \mathbf{x}} \in \mathbb{R}^{n \times n}\f$、
+ * \f$F_w = \frac{\partial f}{\partial \mathbf{w}} \in \mathbb{R}^{n \times m}\f$，推进先验状态与协方差：
+ * \f[
+ * \begin{aligned}
+ * \hat{\mathbf{x}}_k^- &= f(\hat{\mathbf{x}}_{k-1}, \mathbf{u}_k, \Delta t) \\
+ * P_k^- &= F_x P_{k-1} F_x^\top + F_w Q F_w^\top
+ * \end{aligned}
+ * \f]
+ * 预测后同步令 \f$\hat{\mathbf{x}}_k = \hat{\mathbf{x}}_k^-,\; P_k = P_k^-\f$，保证缺测时仍可连续外推。
  *
  * @tparam State_Dimension 状态维度
  * @tparam Input_Dimension 输入维度
@@ -227,6 +256,18 @@ void Class_Filter_EKF<State_Dimension, Input_Dimension, Measurement_Dimension>::
 
 /**
  * @brief 扩展Kalman滤波器更新步骤, 周期与采样周期相同
+ * @details 在先验状态 \f$(\hat{\mathbf{x}}_k^-, \Delta t)\f$ 处求量测雅可比矩阵
+ * \f$H_x = \frac{\partial h}{\partial \mathbf{x}} \in \mathbb{R}^{p \times n}\f$、
+ * \f$H_v = \frac{\partial h}{\partial \mathbf{v}} \in \mathbb{R}^{p \times p}\f$，
+ * 按 Joseph 稳定形式更新后验估计与协方差：
+ * \f[
+ * \begin{aligned}
+ * \tilde{R}_k &= H_v R H_v^\top, \qquad S_k = H_x P_k^- H_x^\top + \tilde{R}_k \\
+ * K_k &= P_k^- H_x^\top S_k^{-1} \\
+ * \hat{\mathbf{x}}_k &= \hat{\mathbf{x}}_k^- + K_k\bigl(\mathbf{z}_k - h(\hat{\mathbf{x}}_k^-, \Delta t)\bigr) \\
+ * P_k &= (I_n - K_k H_x) P_k^- (I_n - K_k H_x)^\top + K_k \tilde{R}_k K_k^\top
+ * \end{aligned}
+ * \f]
  * @note 每周期先预测；仅在本周期有有效测量时更新一次。
  * @note 求逆或计算失败时保留当前 X/P，清零 K，下一周期可继续预测。
  * @return true 测量修正成功；false 测量模型未配置、求逆失败或计算结果非有限。

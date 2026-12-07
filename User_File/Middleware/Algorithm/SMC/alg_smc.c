@@ -149,6 +149,17 @@ bool SMC_Init(Struct_SMC *self, float surface_coefficient, float k, float eta, f
 /**
  * @brief 使用当前状态计算一次控制输出
  * @details u = (目标二阶导数 - Model + Lambda*de/dt + K*s + Eta*sat(s/Boundary)) / Gain。
+ * \f[
+ * \begin{aligned}
+ * e &= r - y, \qquad \dot{e} = \dot{r} - \dot{y}, \qquad s = \dot{e} + \lambda e \\
+ * u_{\mathrm{raw}} &= b^{-1}\!\left(\ddot{r} - f_{\mathrm{model}} + \lambda \dot{e} + k s + \eta \operatorname{clip}\!\left(\frac{s}{\phi}, -1, 1\right)\right) \\
+ * u &=
+ * \begin{cases}
+ * \operatorname{clip}(u_{\mathrm{raw}}, -u_{\max}, u_{\max}), & u_{\max} > 0 \\
+ * u_{\mathrm{raw}}, & u_{\max} = 0
+ * \end{cases}
+ * \end{aligned}
+ * \f]
  * @note 调用前更新目标、测量及模型项; 本函数无时间历史, 由调用方周期调度。
  */
 void SMC_TIM_Calculate_PeriodElapsedCallback(Struct_SMC *self)

@@ -60,6 +60,17 @@ void SpinMode_Set_Spin_Mode(Struct_SpinMode *self, SpinMode_e mode)
     FSM_Set_Status(&self->SpinMode_FSM, (uint8_t) mode);
 }
 
+/**
+ * @brief 执行云台系到车体系速度旋转与相对角速度前馈补偿
+ *
+ * \f[
+ * \Delta\theta = \operatorname{wrap}_{[-\pi,\ \pi)}(\theta - \theta_0), \qquad
+ * \begin{bmatrix} x \\ y \end{bmatrix} =
+ * \begin{bmatrix} \cos\Delta\theta & -\sin\Delta\theta \\ \sin\Delta\theta & \cos\Delta\theta \end{bmatrix}
+ * \begin{bmatrix} v_x \\ v_y \end{bmatrix}, \qquad
+ * w = v_w
+ * \f]
+ */
 void SpinMode_TIM_Calculate_PeriodElapsedCallback(Struct_SpinMode *self)
 {
     FSM_TIM_Calculate_PeriodElapsedCallback(&self->SpinMode_FSM);

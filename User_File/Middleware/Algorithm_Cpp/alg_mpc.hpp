@@ -25,6 +25,53 @@
  * 在线计算与存储均随 Horizon 线性增长，最多 32 次 ADMM 迭代。实例建议静态存放，
  * 且由单一上下文持有；Init 有额外临时空间，在启动或配置阶段调用。实际周期耗时需
  * 按目标构建和 RTOS 负载测量。
+ *
+ * 优化问题（\f$n = \mathrm{State\_Dim},\; m = \mathrm{Control\_Dim},\; N = \mathrm{Horizon}\f$，
+ * 权重 \f$Q \succeq 0,\; P \succeq 0,\; R \succ 0\f$，受约束状态索引集 \f$\mathcal{M}\f$）：
+ * \f[
+ * \begin{aligned}
+ * \min_{\mathbf{x}_{1:N},\,\mathbf{u}_{0:N-1}} \quad & \frac{1}{2}(\mathbf{x}_N - \mathbf{x}_{\mathrm{ref}})^\top P (\mathbf{x}_N - \mathbf{x}_{\mathrm{ref}})
+ * + \frac{1}{2}\sum_{k=0}^{N-1} \Bigl[(\mathbf{x}_k - \mathbf{x}_{\mathrm{ref}})^\top Q (\mathbf{x}_k - \mathbf{x}_{\mathrm{ref}}) + \mathbf{u}_k^\top R \mathbf{u}_k\Bigr] \\
+ * \mathrm{s.t.} \quad & \mathbf{x}_{k+1} = A \mathbf{x}_k + B \mathbf{u}_k, \qquad k = 0, \dots, N-1, \quad \mathbf{x}_0 = \mathbf{x}_{\mathrm{now}} \\
+ * & \mathbf{u}_{\min} \le \mathbf{u}_k \le \mathbf{u}_{\max}, \qquad k = 0, \dots, N-1 \\
+ * & x_{\min,i} \le x_{k,i} \le x_{\max,i}, \qquad k = 1, \dots, N, \; i \in \mathcal{M}
+ * \end{aligned}
+ * \f]
+ *
+ * 离线增广 Riccati 递推（\f$\tilde{Q} = Q + \rho_x I_n,\; \tilde{R} = R + \rho I_m,\; \tilde{P}_N = P + \rho_x I_n\f$，
+ * 启用状态约束时 \f$\rho_x = \rho\f$，否则 \f$\rho_x = 0\f$）：
+ * \f[
+ * \begin{aligned}
+ * C_{1,k} &= (\tilde{R} + B^\top P_{k+1} B)^{-1}, \qquad
+ * K_k = C_{1,k} B^\top P_{k+1} A \\
+ * P_k &= \tilde{Q} + A^\top P_{k+1} A - (B^\top P_{k+1} A)^\top K_k, \qquad
+ * C_2 = (A - B K_\infty)^\top
+ * \end{aligned}
+ * \f]
+ *
+ * 在线 ADMM 迭代（缩放对偶变量 \f$\mathbf{y}_u, \mathbf{y}_x\f$ 与盒投影拷贝 \f$\mathbf{z}_u, \mathbf{z}_x\f$）：
+ * - 回推线性项（\f$\mathbf{r}_k = \rho(\mathbf{y}_{u,k} - \mathbf{z}_{u,k})\f$，
+ *   \f$\mathbf{q}_k = -Q\mathbf{x}_{\mathrm{ref}} + \rho_x(\mathbf{y}_{x,k} - \mathbf{z}_{x,k})\f$，
+ *   \f$\mathbf{p}_N = -P\mathbf{x}_{\mathrm{ref}} + \rho_x(\mathbf{y}_{x,N} - \mathbf{z}_{x,N})\f$）：
+ * \f[
+ * \begin{aligned}
+ * \mathbf{d}_k &= C_{1,k}\bigl(\mathbf{r}_k + B^\top \mathbf{p}_{k+1}\bigr) \\
+ * \mathbf{p}_k &= \mathbf{q}_k + (A - B K_k)^\top \mathbf{p}_{k+1} - K_k^\top \mathbf{r}_k
+ * \end{aligned}
+ * \f]
+ * - 前向滚动与过松弛投影（\f$\alpha_{\mathrm{rel}} = 1.5\f$ 当启用状态约束，否则 \f$1.0\f$）：
+ * \f[
+ * \begin{aligned}
+ * \mathbf{u}_k &= -K_k \mathbf{x}_k - \mathbf{d}_k, \qquad \mathbf{x}_{k+1} = A\mathbf{x}_k + B\mathbf{u}_k \\
+ * \tilde{v} &= \alpha_{\mathrm{rel}} v + (1 - \alpha_{\mathrm{rel}}) z, \qquad
+ * z^+ = \Pi_{[l, u]}(\tilde{v} + y), \qquad y^+ = y + \tilde{v} - z^+
+ * \end{aligned}
+ * \f]
+ * - 收敛判据（原始/对偶 \f$\ell_\infty\f$ 残差）：
+ * \f[
+ * r_{\mathrm{primal}} = \max \lvert v - z^+ \rvert \le \varepsilon_{\mathrm{tol}}, \qquad
+ * r_{\mathrm{dual}} = \max \, \rho \lvert z^+ - z \rvert \le \varepsilon_{\mathrm{tol}}
+ * \f]
  * @see https://arxiv.org/abs/2310.16985
  * @code
  * static Class_MPC<2, 1, 10> mpc;
@@ -62,6 +109,10 @@ class Class_MPC
     static constexpr uint32_t MAX_ITERATIONS = 32U;
     static constexpr uint32_t ALL_STATES = (1U << State_Dim) - 1U;
 
+    /**
+     * @brief 初始化定长线性 MPC，校验权重正定/半正定性并预计算两套增广 Riccati 缓存
+     *        （\f$\rho_x = 0\f$ 仅输入盒约束与 \f$\rho_x = \rho\f$ 状态+输入盒约束）。
+     */
     bool Init(const State_Matrix &a, const Input_Model &b, const State_Matrix &q,
               const Input_Matrix &r, const State_Matrix &terminal_weight,
               const Input &lower, const Input &upper, float rho = 1.0f,
@@ -170,7 +221,13 @@ class Class_MPC
         return true;
     }
 
-    /** @brief 求解当前控制周期的输入，找到满足预测盒约束的序列时返回 true。 @author zzm */
+    /**
+     * @brief 求解当前控制周期的输入，找到满足预测盒约束的序列时返回 true。 @author zzm
+     * @details 计算参考梯度 \f$\mathbf{q}_{\mathrm{ref}} = -Q\mathbf{x}_{\mathrm{ref}}\f$ 与终端梯度
+     * \f$\mathbf{p}_{\mathrm{ref}} = -P\mathbf{x}_{\mathrm{ref}}\f$，迭代执行 ADMM 的回推-前向投影直至
+     * \f$r_{\mathrm{primal}} \le \varepsilon_{\mathrm{tol}}\f$ 且 \f$r_{\mathrm{dual}} \le \varepsilon_{\mathrm{tol}}\f$
+     * 或达到最大迭代次数；随后通过动力学轨迹核查与可行性修复输出 \f$\mathbf{u}_0\f$，热启动时将投影及对偶序列左移一步。
+     */
     bool TIM_Calculate_PeriodElapsedCallback()
     {
         Converged = false;
@@ -269,6 +326,15 @@ class Class_MPC
         return true;
     }
 
+    /**
+     * @brief 基于对角归一化 Cholesky 分解校验对称矩阵 \f$M\f$ 的正定/半正定性。
+     * @details 令 \f$s_i = \sqrt{M_{ii}}\f$、\f$\tilde{M}_{ij} = \frac{M_{ij}}{s_i s_j}\f$，分解 \f$\tilde{M} = L L^\top\f$：
+     * \f[
+     * L_{ii} = \sqrt{\tilde{M}_{ii} - \sum_{k=0}^{i-1} L_{ik}^2}, \qquad
+     * L_{ij} = \frac{1}{L_{jj}}\left(\tilde{M}_{ij} - \sum_{k=0}^{j-1} L_{ik} L_{jk}\right) \quad (j < i)
+     * \f]
+     * 半正定模式下允许主元满足 \f$\lvert d_i \rvert \le 10^{-12}\f$，正定模式下要求所有主元严格大于 \f$0\f$。
+     */
     template <int Dim>
     static bool Valid_Weight(const Class_Matrix_f32<Dim, Dim> &matrix, bool semidefinite)
     {
@@ -332,6 +398,18 @@ class Class_MPC
         return isfinite(value) && fabs(value) <= (double) FLT_MAX;
     }
 
+    /**
+     * @brief 双精度单步增广离散代数 Riccati 递推。
+     * @details 给定下一步代价矩阵 \f$P_{k+1}\f$ 及增广权重 \f$\tilde{Q} = Q + \rho_x I_n\f$、\f$\tilde{R} = R + \rho_u I_m\f$：
+     * \f[
+     * \begin{aligned}
+     * H_k &= \tilde{R} + B^\top P_{k+1} B, \qquad C_{1,k} = H_k^{-1} \\
+     * K_k &= C_{1,k} B^\top P_{k+1} A \\
+     * P_k &= \tilde{Q} + A^\top P_{k+1} A - (B^\top P_{k+1} A)^\top K_k
+     * \end{aligned}
+     * \f]
+     * 当 \f$m = 2\f$ 时采用对称 \f$2 \times 2\f$ \f$LDL^\top\f$（Schur 补）闭式求逆计算 \f$C_{1,k} = H_k^{-1}\f$。
+     */
     static bool Riccati_Step(const State_Matrix &a, const Input_Model &b, const State_Matrix &q,
                              const Input_Matrix &r, double rho_x, double rho_u,
                              const double (&next_p)[State_Dim][State_Dim], Riccati_Work &work)
@@ -452,6 +530,13 @@ class Class_MPC
         return true;
     }
 
+    /**
+     * @brief 构建单套增广 Riccati 离线缓存（稳态 DARE 解与有限时域后缀）。
+     * @details 先从 \f$P^{(0)} = 0\f$ 迭代不动点直至 \f$\max_{i,j}\lvert P^{(t+1)}_{ij} - P^{(t)}_{ij} \rvert \le 10^{-11}\max_{i,j}\lvert P^{(t+1)}_{ij} \rvert\f$
+     * 得到稳态 \f$(P_\infty, K_\infty, C_{1,\infty})\f$ 及闭环转置矩阵 \f$C_2 = (A - B K_\infty)^\top\f$；
+     * 再从终端增广权重 \f$\tilde{P}_N = P + \rho_x I_n\f$ 反向回推，进入 \f$P_\infty\f$ 的 \f$10^{-8}\f$ 相对容差后
+     * 记为 \f$\mathrm{Steady\_Prefix}\f$ 以复用稳态系数。
+     */
     static bool Build_Cache(const State_Matrix &a, const Input_Model &b, const State_Matrix &q,
                             const Input_Matrix &r, const State_Matrix &terminal_weight,
                             float rho, bool split_state, Riccati_Cache &cache)
@@ -538,6 +623,22 @@ class Class_MPC
         return true;
     }
 
+    /**
+     * @brief 在线反向回推 ADMM 增广拉格朗日线性项并更新各步前馈 \f$\mathbf{d}_k\f$。
+     * @details 终值 \f$\mathbf{p}_N = -P\mathbf{x}_{\mathrm{ref}} + \rho_x(\mathbf{y}_{x,N} - \mathbf{z}_{x,N})\f$；
+     * 对 \f$k = N-1, \dots, 0\f$，令 \f$\mathbf{r}_k = \rho(\mathbf{y}_{u,k} - \mathbf{z}_{u,k})\f$、
+     * \f$\mathbf{g}_k = \mathbf{r}_k + B^\top \mathbf{p}_{k+1}\f$，计算：
+     * \f[
+     * \begin{aligned}
+     * \mathbf{d}_k &= C_{1,k}\mathbf{g}_k \\
+     * \mathbf{p}_k &= \mathbf{q}_k + \begin{cases}
+     * C_2 \mathbf{p}_{k+1} - K_\infty^\top \mathbf{r}_k, & k < \mathrm{Steady\_Prefix} \\
+     * A^\top \mathbf{p}_{k+1} - K_k^\top \mathbf{g}_k, & k \ge \mathrm{Steady\_Prefix}
+     * \end{cases}
+     * \end{aligned}
+     * \f]
+     * 其中 \f$\mathbf{q}_k = -Q\mathbf{x}_{\mathrm{ref}} + \rho_x(\mathbf{y}_{x,k} - \mathbf{z}_{x,k})\f$（\f$k \ge 1\f$）。
+     */
     bool Backward(const Riccati_Cache &cache, const State &reference, const State &terminal)
     {
         // 二次项已缓存，在线回推参考与 ADMM 产生的线性项以更新各步前馈。
@@ -600,6 +701,19 @@ class Class_MPC
         return true;
     }
 
+    /**
+     * @brief 标量 ADMM 过松弛、盒约束投影、缩放对偶更新与残差累加。
+     * @details 启用状态约束时取过松弛系数 \f$\alpha_{\mathrm{rel}} = 1.5\f$（否则 \f$\alpha_{\mathrm{rel}} = 1.0\f$）：
+     * \f[
+     * \begin{aligned}
+     * \tilde{v} &= \alpha_{\mathrm{rel}} v + (1 - \alpha_{\mathrm{rel}}) z \\
+     * z^+ &= \begin{cases} \mathrm{clip}(\tilde{v} + y,\, l,\, u), & \mathrm{bounded} \\ \tilde{v} + y, & \mathrm{otherwise} \end{cases} \\
+     * y^+ &= (\tilde{v} + y) - z^+
+     * \end{aligned}
+     * \f]
+     * 原始与对偶 \f$\ell_\infty\f$ 残差按未松弛值累计：\f$r_{\mathrm{primal}} \leftarrow \max(r_{\mathrm{primal}}, \lvert v - z^+ \rvert)\f$、
+     * \f$r_{\mathrm{dual}} \leftarrow \max(r_{\mathrm{dual}}, \rho\lvert z^+ - z \rvert)\f$。
+     */
     bool Project(float value, float lower, float upper, bool bounded, float &projected,
                  float &scaled_dual, float &primal, float &dual) const
     {
@@ -624,6 +738,13 @@ class Class_MPC
         return isfinite(scaled_dual);
     }
 
+    /**
+     * @brief 沿线性动力学前向滚动计算子问题轨迹并执行输入/状态 ADMM 投影。
+     * @details 从 \f$\mathbf{x}_0 = \mathbf{x}_{\mathrm{now}}\f$ 出发，对 \f$k = 0, \dots, N-1\f$：
+     * \f[
+     * \mathbf{u}_k = -K_k \mathbf{x}_k - \mathbf{d}_k, \qquad \mathbf{x}_{k+1} = A \mathbf{x}_k + B \mathbf{u}_k
+     * \f]
+     */
     bool Forward(const Riccati_Cache &cache, float &primal, float &dual)
     {
         // 沿动力学递推子问题轨迹，每步更新输入投影及对偶变量，状态约束启用时再更新状态投影。
@@ -796,6 +917,12 @@ class Class_MPC
     }
 
     // 线性动力学使可行序列到 ADMM 候选的连线只需一次递推即可求可行步长。
+    /**
+     * @brief 沿可行输入序列 \f$\mathbf{u}^{\mathrm{feas}}\f$ 到 ADMM 投影序列 \f$\mathbf{z}_u\f$ 的凸组合方向求最大可行步长 \f$\gamma \in [0, 1]\f$。
+     * @details 利用线性动力学叠加原理递推轨迹差 \f$\Delta \mathbf{x}_{k+1} = A\Delta \mathbf{x}_k + B(\mathbf{z}_{u,k} - \mathbf{u}^{\mathrm{feas}}_k)\f$
+     * （\f$\Delta \mathbf{x}_0 = \mathbf{0}\f$），在满足 \f$\mathbf{x}^{\mathrm{feas}}_{k+1} + \gamma \Delta \mathbf{x}_{k+1} \in [\mathbf{x}_{\min}, \mathbf{x}_{\max}]\f$
+     * 的条件下最大化 \f$\gamma\f$，并构造混合输入 \f$\mathbf{u}_k(\gamma) = \Pi_{[\mathbf{u}_{\min}, \mathbf{u}_{\max}]}\!\bigl(\mathbf{u}^{\mathrm{feas}}_k + \gamma(\mathbf{z}_{u,k} - \mathbf{u}^{\mathrm{feas}}_k)\bigr)\f$。
+     */
     bool Approach_ADMM_Plan()
     {
         float fraction = 1.0f;
@@ -871,6 +998,20 @@ class Class_MPC
     };
 
     // 维度最多为二。逐条边界求与其他半平面的交线段，再在可行线段中选最近输入。
+    /**
+     * @brief 单步输入可行性修复：在控制盒与一步状态盒半平面交集上求距名义输入 \f$\mathbf{u}_{\mathrm{nom}}\f$ 最近的可行输入。
+     * @details 已知 \f$\mathbf{b} = A\mathbf{x}_k\f$，求解低维（\f$m \le 2\f$）欧氏投影问题：
+     * \f[
+     * \begin{aligned}
+     * \min_{\mathbf{u} \in \mathbb{R}^m} \quad & \lVert \mathbf{u} - \mathbf{u}_{\mathrm{nom}} \rVert_2 \\
+     * \mathrm{s.t.} \quad & \mathbf{u}_{\min} \le \mathbf{u} \le \mathbf{u}_{\max}, \qquad
+     * x_{\min,i} - b_i \le (B\mathbf{u})_i \le x_{\max,i} - b_i \quad (i \in \mathcal{M})
+     * \end{aligned}
+     * \f]
+     * 将全部约束化为半平面 \f$\mathbf{n}_j^\top \mathbf{u} \le c_j\f$；当 \f$m = 2\f$ 时逐条在有效边界
+     * \f$\mathbf{n}_i^\top \mathbf{u} = c_i\f$ 上先作正交投影，再沿切向量 \f$\mathbf{t}_i = [-n_{i,1},\, n_{i,0}]^\top\f$
+     * 截断至其余半平面所界定的一维可行区间 \f$[t_{\min}, t_{\max}]\f$。
+     */
     Enum_MPC_Plan_Result Repair_Input(const State &base, const Input &nominal,
                                       Input &corrected, State &state) const
     {

@@ -191,6 +191,14 @@ uint32_t Basic_Math_Sum_32(const uint32_t *Address, uint32_t Length)
 /**
  * @brief sinc函数的实现
  *
+ * \f[
+ * \operatorname{sinc}(x) =
+ * \begin{cases}
+ * 1, & |x| \le 2 \varepsilon_{\mathrm{flt}} \\
+ * \dfrac{\sin x}{x}, & |x| > 2 \varepsilon_{\mathrm{flt}}
+ * \end{cases}
+ * \f]
+ *
  * @param x 输入
  * @return float 输出
  */
@@ -207,6 +215,13 @@ float Basic_Math_Sinc(float x)
 
 /**
  * @brief 将浮点数映射到整型
+ *
+ * \f[
+ * \begin{aligned}
+ * r &= \operatorname{clip}\!\left(\frac{x - f_1}{f_2 - f_1},\; 0,\; 1\right), \quad f_1 \neq f_2 \\
+ * y &= \operatorname{trunc}\!\left(n_1 + r (n_2 - n_1)\right)
+ * \end{aligned}
+ * \f]
  *
  * @param x 浮点数
  * @param Float_1 浮点数1
@@ -231,6 +246,10 @@ int32_t Basic_Math_Float_To_Int(float x, float Float_1, float Float_2, int32_t I
 
 /**
  * @brief 将整型映射到浮点数
+ *
+ * \f[
+ * y = \operatorname{clip}\!\left(f_1 + \frac{x - n_1}{n_2 - n_1}(f_2 - f_1),\; -\mathrm{FLT\_MAX},\; \mathrm{FLT\_MAX}\right), \quad n_1 \neq n_2
+ * \f]
  *
  * @param x 整型
  * @param Int_1 整型1
@@ -268,6 +287,15 @@ bool Basic_Math_Is_Invalid_Float(float x)
 
 /**
  * @brief 求取模归化
+ *
+ * \f[
+ * t = \operatorname{fmod}\!\left(x + \frac{m}{2},\; m\right), \qquad
+ * y =
+ * \begin{cases}
+ * t + \dfrac{m}{2}, & t < 0 \\
+ * t - \dfrac{m}{2}, & t \ge 0
+ * \end{cases}
+ * \f]
  *
  * @param x 传入数据
  * @param modulus 模数

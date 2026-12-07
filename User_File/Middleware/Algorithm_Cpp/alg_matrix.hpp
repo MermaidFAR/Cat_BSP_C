@@ -24,7 +24,10 @@
 
 /**
  * @brief Reusable, 矩阵运算
- *
+ * @details 定长单精度实矩阵 \f$A \in \mathbb{R}^{r \times c}\f$（行主序存储：\f$A_{ij} = \mathrm{Data}[i \cdot c + j]\f$），
+ * 支持线性运算、矩阵乘法、转置、迹、缩放部分选主元高斯-若尔当求逆以及向量模长、归一化与叉乘矩阵。
+ * @tparam row 行数 \f$r\f$
+ * @tparam column 列数 \f$c\f$
  */
 template <int row, int column>
 class Class_Matrix_f32
@@ -164,6 +167,12 @@ class Class_Matrix_f32
         return (result);
     }
 
+    /**
+     * @brief 矩阵乘法：\f$A \in \mathbb{R}^{r \times c},\; B \in \mathbb{R}^{c \times q} \mapsto C = A B \in \mathbb{R}^{r \times q}\f$：
+     * \f[
+     * C_{ij} = \sum_{k=0}^{c-1} A_{ik} B_{kj}
+     * \f]
+     */
     template <int tmp>
     inline Class_Matrix_f32<row, tmp> operator*(const Class_Matrix_f32<column, tmp> &Matrix) const
     {
@@ -259,6 +268,10 @@ class Class_Matrix_f32
         return (*this);
     }
 
+    /**
+     * @brief 逐元素近似相等比较：尺寸相同且 \f$\forall i, j,\; \lvert A_{ij} - B_{ij} \rvert \le \varepsilon\f$
+     *        （\f$\varepsilon = \mathrm{Matrix\_Compare\_Epsilon}\f$）。
+     */
     template <int tmp_row, int tmp_column>
     inline bool operator==(const Class_Matrix_f32<tmp_row, tmp_column> &Matrix) const
     {
@@ -395,6 +408,7 @@ float Operator_Cross_2d(const Class_Matrix_f32<2, 1> &Vector_1, const Class_Matr
 
 /**
  * @brief 矩阵转置, 返回转置矩阵
+ * @details 元素映射 \f$(A^\top)_{ji} = A_{ij}\f$，维度由 \f$r \times c\f$ 变为 \f$c \times r\f$。
  *
  * @tparam row 行数
  * @tparam column 列数
@@ -418,6 +432,10 @@ inline Class_Matrix_f32<column, row> Class_Matrix_f32<row, column>::Get_Transpos
 
 /**
  * @brief 矩阵迹, 返回矩阵对角线元素之和
+ * @details
+ * \f[
+ * \mathrm{tr}(A) = \sum_{i=0}^{\min(r, c)-1} A_{ii}
+ * \f]
  *
  * @tparam row 行数
  * @tparam column 列数
@@ -475,6 +493,17 @@ inline Class_Matrix_f32<row, 1> Class_Matrix_f32<row, column>::Get_Column(int Co
 
 /**
  * @brief 获取矩阵的逆矩阵
+ * @details 对增广矩阵执行带缩放部分选主元的高斯-若尔当消元：
+ * \f[
+ * \bigl[A \;\big|\; I_n\bigr] \longrightarrow \bigl[I_n \;\big|\; A^{-1}\bigr]
+ * \f]
+ * 设初始行尺度 \f$s_i = \max_{0 \le j < n} \lvert A_{ij} \rvert\f$；第 \f$i\f$ 步选取主元行
+ * \f[
+ * p = \arg\max_{i \le j < n} \frac{\lvert M_{ji} \rvert}{s_j}
+ * \f]
+ * 若 \f$\frac{\lvert M_{pi} \rvert}{s_p} \le \varepsilon\f$ 则判定奇异失败；
+ * 否则交换第 \f$i, p\f$ 行并按主元归一化后，对其余各行 \f$j \ne i\f$ 执行行消元
+ * \f$M_j \leftarrow M_j - M_{ji} M_i\f$。
  *
  * @tparam row 行数
  * @tparam column 列数
@@ -627,6 +656,10 @@ inline std::enable_if_t<tmp_row == tmp_column, Class_Matrix_f32<tmp_row, tmp_row
 
 /**
  * @brief 获取向量的模长
+ * @details 欧几里得 \f$\ell_2\f$ 范数：
+ * \f[
+ * \lVert \mathbf{v} \rVert_2 = \sqrt{\sum_{i=0}^{r-1} v_i^2}
+ * \f]
  *
  * @tparam row 行数
  * @tparam column 列数
@@ -649,6 +682,10 @@ inline std::enable_if_t<tmp_column == 1, float> Class_Matrix_f32<row, column>::G
 
 /**
  * @brief 获取向量的归一化结果
+ * @details
+ * \f[
+ * \hat{\mathbf{v}} = \frac{\mathbf{v}}{\lVert \mathbf{v} \rVert_2}
+ * \f]
  *
  * @tparam row 行数
  * @tparam column 列数
@@ -677,6 +714,14 @@ inline std::enable_if_t<tmp_column == 1, Class_Matrix_f32<tmp_row, 1>> Class_Mat
 
 /**
  * @brief 获取三维列向量的叉乘矩阵
+ * @details 反对称矩阵 \f$[\mathbf{v}]_\times\f$，满足 \f$[\mathbf{v}]_\times \mathbf{u} = \mathbf{v} \times \mathbf{u}\f$：
+ * \f[
+ * [\mathbf{v}]_\times = \begin{bmatrix}
+ * 0 & -v_z & v_y \\
+ * v_z & 0 & -v_x \\
+ * -v_y & v_x & 0
+ * \end{bmatrix}
+ * \f]
  *
  * @tparam row 行数
  * @tparam column 列数
@@ -772,6 +817,10 @@ Class_Matrix_f32<row, column> Namespace_ALG_Matrix::Constant(float Value)
 
 /**
  * @brief 计算两个列向量的点乘
+ * @details
+ * \f[
+ * \mathbf{u} \cdot \mathbf{v} = \mathbf{u}^\top \mathbf{v} = \sum_{i=0}^{r-1} u_i v_i
+ * \f]
  *
  * @tparam row 向量行数
  * @param Vector_1 向量1
@@ -854,6 +903,13 @@ inline Class_Matrix_f32<3, 1> Namespace_ALG_Matrix::Axis_Z_3d()
 
 /**
  * @brief 获取二维空间的旋转矩阵
+ * @details 逆时针旋转 \f$\theta\f$：
+ * \f[
+ * R(\theta) = \begin{bmatrix}
+ * \cos\theta & -\sin\theta \\
+ * \sin\theta & \cos\theta
+ * \end{bmatrix}
+ * \f]
  *
  * @param Angle 旋转角度, 单位弧度
  * @return Class_Matrix_f32<2, 2> 旋转矩阵
@@ -873,6 +929,10 @@ inline Class_Matrix_f32<2, 2> Namespace_ALG_Matrix::From_Angle(float Angle)
 
 /**
  * @brief 获取三维空间的旋转矩阵
+ * @details 绕单位轴 \f$\mathbf{k} = [k_x, k_y, k_z]^\top\f$ 旋转角度 \f$\theta\f$ 的 Rodrigues 公式：
+ * \f[
+ * R(\mathbf{k}, \theta) = I_3\cos\theta + (1 - \cos\theta)\mathbf{k}\mathbf{k}^\top + \sin\theta\,[\mathbf{k}]_\times
+ * \f]
  *
  * @param Angle 旋转角度, 单位弧度
  * @param Axis 旋转轴, 单位向量
@@ -898,6 +958,14 @@ inline Class_Matrix_f32<3, 3> Namespace_ALG_Matrix::From_Axis_Angle(float Angle,
 
 /**
  * @brief 获取三维空间的旋转矩阵
+ * @details 内旋 Z-Y-X（外旋 X-Y-Z）Tait-Bryan 欧拉角 \f$(\psi, \theta, \phi) = (\mathrm{Yaw}, \mathrm{Pitch}, \mathrm{Roll})\f$：
+ * \f[
+ * R = R_z(\psi) R_y(\theta) R_x(\phi) = \begin{bmatrix}
+ * c_\psi c_\theta & c_\psi s_\theta s_\phi - s_\psi c_\phi & c_\psi s_\theta c_\phi + s_\psi s_\phi \\
+ * s_\psi c_\theta & s_\psi s_\theta s_\phi + c_\psi c_\phi & s_\psi s_\theta c_\phi - c_\psi s_\phi \\
+ * -s_\theta & c_\theta s_\phi & c_\theta c_\phi
+ * \end{bmatrix}
+ * \f]
  *
  * @param Yaw 偏航角, 单位弧度
  * @param Pitch 俯仰角, 单位弧度
@@ -931,6 +999,14 @@ inline Class_Matrix_f32<3, 3> Namespace_ALG_Matrix::From_Euler_Angle(float Yaw, 
 
 /**
  * @brief 计算两个三维列向量的叉乘
+ * @details
+ * \f[
+ * \mathbf{u} \times \mathbf{v} = \begin{bmatrix}
+ * u_y v_z - u_z v_y \\
+ * u_z v_x - u_x v_z \\
+ * u_x v_y - u_y v_x
+ * \end{bmatrix}
+ * \f]
  *
  * @param Vector_1 向量1
  * @param Vector_2 向量2
@@ -947,6 +1023,10 @@ inline Class_Matrix_f32<3, 1> Namespace_ALG_Matrix::Operator_Cross_3d(const Clas
 
 /**
  * @brief 计算两个二维列向量的叉乘
+ * @details 返回二维有向面积（标量外积）：
+ * \f[
+ * \mathbf{u} \times \mathbf{v} = u_x v_y - u_y v_x
+ * \f]
  *
  * @param Vector_1 向量1
  * @param Vector_2 向量2

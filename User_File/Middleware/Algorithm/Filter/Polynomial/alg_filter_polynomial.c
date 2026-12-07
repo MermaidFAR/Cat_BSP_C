@@ -13,6 +13,16 @@
 
 /**
  * @brief 生成窗口末端的等权最小二乘系数, 成功后清空历史
+ * @details 在对称网格 \f$u_i = i - h\f$（\f$h = \frac{N-1}{2}\f$，\f$i = 0, \dots, N-1\f$）上构造
+ * 离散正交基 \f$\phi_0(u)=1\f$、\f$\phi_1(u)=u\f$、\f$\phi_2(u)=u^2-\mu_2\f$、
+ * \f$\phi_3(u)=u^3-\gamma_3 u\f$，并以双精度计算右端点 \f$u = h\f$ 处的 \f$d\f$ 阶导数权重：
+ * \f[
+ * c_{d,i} = \frac{1}{\Delta t^d} \sum_{m=d}^{p} \frac{\phi_m^{(d)}(h)\,\phi_m(u_i)}{S_m},
+ * \qquad d = 0, \dots, p
+ * \f]
+ * 其中 \f$\mu_2 = \frac{N^2-1}{12}\f$、\f$\gamma_3 = \frac{3N^2-7}{20}\f$，各基范数平方为
+ * \f$S_0 = N\f$、\f$S_1 = \frac{N(N^2-1)}{12}\f$、\f$S_2 = \frac{N(N^2-1)(N^2-4)}{180}\f$、
+ * \f$S_3 = \frac{N(N^2-1)(N^2-4)(N^2-9)}{2800}\f$。
  * @param window_size 样本数, 大于拟合阶数且不超过33
  * @param d_t 采样周期, 单位s, 正常有限正数
  * @param polynomial_order 拟合阶数, 0~3
@@ -117,6 +127,16 @@ void Filter_Polynomial_Reset(Struct_Filter_Polynomial *self, float value)
     self->Sample_Count = 0;
 }
 
+/**
+ * @brief 推进滑动窗口并计算最新时刻的多项式平滑值及 \f$1 \sim p\f$ 阶时间导数。
+ * @details 窗口满载后，按从最旧到最新的顺序以当前样本 \f$x[k]\f$ 作基准差分乘加：
+ * \f[
+ * \begin{aligned}
+ * y^{(0)}[k] &= x[k] + \sum_{i=0}^{N-1} c_{0,i} \bigl(x[k - N + 1 + i] - x[k]\bigr) \\
+ * y^{(d)}[k] &= \sum_{i=0}^{N-1} c_{d,i} \bigl(x[k - N + 1 + i] - x[k]\bigr), \qquad d = 1, \dots, p
+ * \end{aligned}
+ * \f]
+ */
 void Filter_Polynomial_TIM_Calculate_PeriodElapsedCallback(Struct_Filter_Polynomial *self)
 {
     if (self->Window_Size == 0)
